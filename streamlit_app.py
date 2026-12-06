@@ -78,13 +78,19 @@ def _to_csv_bytes(df: pd.DataFrame) -> bytes:
     return buf.getvalue().encode("utf-8")
 
 
-def _build_ai_handoff_pack(masked_df: pd.DataFrame, pii_cols: list[str]) -> str:
-    schema_lines = [f"- {col} ({dtype})" for col, dtype in masked_df.dtypes.items()]
-    sample_csv = masked_df.head(10).to_csv(index=False)
+def _build_ai_handoff_pack(df: pd.DataFrame, dataset_label: str, pii_cols: list[str], is_masked: bool) -> str:
+    schema_lines = [f"- {col} ({dtype})" for col, dtype in df.dtypes.items()]
+    sample_csv = df.head(10).to_csv(index=False)
+    privacy_note = (
+        "Analyze ONLY the masked dataset below (never ask for raw PII)."
+        if is_masked
+        else "WARNING: Cleaned raw dataset selected—strip or mask PII before sharing externally."
+    )
     return (
         "You are an analytics & management consultant for MAREC Insights.\n"
-        "Analyze ONLY the masked dataset below (do not request raw PII).\n"
-        f"Masked Columns: {', '.join(pii_cols) if pii_cols else 'None'}\n"
+        f"Active Dataset: {dataset_label}\n"
+        f"{privacy_note}\n"
+        f"Tracked PII/ID Columns: {', '.join(pii_cols) if pii_cols else 'None'}\n"
         "Schema:\n" + "\n".join(schema_lines) + "\n\n"
         "Sample Rows (CSV):\n" + sample_csv + "\n"
         "Provide insights and recommendations across Management Consulting (PEST, RICE, BCG, Blue Ocean), "
@@ -120,23 +126,23 @@ def _call_openai_compatible_chat(
     return data["choices"][0]["message"]["content"]
 
 
-def _local_assistant_reply(prompt: str, masked_df: pd.DataFrame) -> str:
+def _local_assistant_reply(prompt: str, df: pd.DataFrame, dataset_label: str) -> str:
     q = prompt.lower()
-    num_cols = list(masked_df.select_dtypes(include=["number"]).columns)
-    parts = [f"Masked dataset has {len(masked_df)} rows and {len(masked_df.columns)} columns."]
+    num_cols = list(df.select_dtypes(include=["number"]).columns)
+    parts = [f"[{dataset_label}] {len(df)} rows × {len(df.columns)} columns."]
     for col in num_cols[:3]:
-        s = masked_df[col].dropna()
+        s = df[col].dropna()
         if not s.empty:
             parts.append(f"• **{col}**: mean={s.mean():.2f}, min={s.min():.2f}, max={s.max():.2f}")
     if any(k in q for k in ["pest", "rice", "bcg", "blue ocean", "people", "data science", "recommend"]):
         parts.append(
-            "• **Next steps**: Use the **Cleaned Raw CSV** in local/HR/modeling environments, and use the **Masked CSV** for AI chatboxes, shared dashboards, and consulting playbooks."
+            "• **Guidance**: Use **Cleaned Raw** for local/authorized HR & exact modeling; use **Masked** for AI chatboxes, vendor reviews, and shared dashboards."
         )
     return "\n".join(parts)
 
 
 st.title("Marec Insights Studio")
-st.caption("Clean & Mask Data • Download Cleaned Raw & Masked CSVs • Run Code • Consulting, People & Data Science Insights")
+st.caption("Clean & Mask Data • Use Cleaned Raw or Masked Datasets Across Every Tab")
 
 with st.sidebar:
     st.header("1. Data Source")
@@ -246,9 +252,9 @@ m4.metric("PII Columns Masked", len(report.pii_columns_processed))
     tab_reid,
 ) = st.tabs(
     [
-        "Cleaned Raw & Masked Downloads",
-        "Consulting, People & Data Science Insights",
-        "Runnable Scripts (Python / R / SQL / DAX)",
+        "Cleaned Raw & Masked Datasets",
+        "Consulting, People & DS Insights",
+        "Runnable Scripts",
         "Charts & Visuals",
         "AI Chatbox",
         "Crosswalk & Re-ID",
@@ -269,7 +275,7 @@ with tab_data:
         )
 
     with right_col:
-        st.subheader("Masked Dataset (For AI & External Use)")
+        st.subheader("Masked Dataset (For AI & Sharing)")
         st.dataframe(masked_df, width="stretch", hide_index=True)
         btn_a, btn_b = st.columns(2)
         with btn_a:
@@ -291,91 +297,153 @@ with tab_data:
                 )
 
 with tab_insights:
-    st.subheader("Insights & Recommendations to Proceed with Cleaned Raw & Masked Files")
-    sel_num_ins = st.selectbox(
-        "Metric column for analysis",
+    st.subheader("Insights & Recommendations by Dataset")
+    ins_c1, ins_c2, ins_c3 = st.columns(3)
+    ins_ds_choice = ins_c1.selectbox(
+        "Dataset to analyze",
+        options=["Masked Dataset", "Cleaned Raw Dataset", "Compare Both"],
+        key="ins_ds_choice",
+    )
+    sel_num_ins = ins_c2.selectbox(
+        "Numeric metric column",
         options=numeric_cols if numeric_cols else [None],
         key="ins_num",
     )
-    sel_cat_ins = st.selectbox(
-        "Segment column for analysis",
+    sel_cat_ins = ins_c3.selectbox(
+        "Segment column",
         options=cat_cols if cat_cols else [None],
         key="ins_cat",
     )
 
-    discipline_map = extract_discipline_insights(
-        cleaned_df=cleaned_df,
-        masked_df=masked_df,
-        pii_cols=selected_pii,
-        num_col=sel_num_ins,
-        cat_col=sel_cat_ins,
+    targets_to_run = (
+        [("Cleaned Raw Dataset", cleaned_df, False), ("Masked Dataset", masked_df, True)]
+        if ins_ds_choice == "Compare Both"
+        else [(ins_ds_choice, masked_df if ins_ds_choice == "Masked Dataset" else cleaned_df, ins_ds_choice == "Masked Dataset")]
     )
-    for section_title, items in discipline_map.items():
-        st.markdown(f"### {section_title}")
-        st.dataframe(pd.DataFrame(items), width="stretch", hide_index=True)
+
+    for ds_name, ds_frame, is_m in targets_to_run:
+        st.markdown(f"## {ds_name}")
+        discipline_map = extract_discipline_insights(
+            active_df=ds_frame,
+            dataset_label=ds_name,
+            pii_cols=selected_pii,
+            num_col=sel_num_ins,
+            cat_col=sel_cat_ins,
+            is_masked=is_m,
+        )
+        for section_title, items in discipline_map.items():
+            st.markdown(f"### {section_title}")
+            st.dataframe(pd.DataFrame(items), width="stretch", hide_index=True)
 
 with tab_scripts:
     st.subheader("Runnable Code Scripts for Downloaded CSVs")
-    st.caption(
-        "Save your downloaded files as `marec_insights_cleaned_raw.csv` and `marec_insights_masked_dataset.csv` in your working folder and run these scripts directly."
+    sc1, sc2, sc3 = st.columns(3)
+    sc_target = sc1.selectbox(
+        "Target dataset file(s)",
+        options=["Masked CSV", "Cleaned Raw CSV", "Both CSVs Together"],
+        key="sc_target",
     )
-    sc1, sc2 = st.columns(2)
-    sc_num = sc1.selectbox(
+    sc_num = sc2.selectbox(
         "Numeric column",
         options=numeric_cols if numeric_cols else ["overtime_hours"],
         key="sc_num",
     )
-    sc_cat = sc2.selectbox(
+    sc_cat = sc3.selectbox(
         "Category column",
         options=cat_cols if cat_cols else ["department"],
         key="sc_cat",
     )
 
     scripts = generate_runnable_scripts(
+        target_mode=sc_target,
         pii_cols=selected_pii,
         num_col=sc_num,
         cat_col=sc_cat,
     )
     lang_map = {
-        "Python (Run Both CSVs)": "python",
-        "R (Run Both CSVs)": "r",
-        "SQL (Cleaned & Masked)": "sql",
-        "Power BI DAX (Masked CSV)": "dax",
+        "Python": "python",
+        "R": "r",
+        "SQL": "sql",
+        "Power BI (DAX)": "dax",
     }
     for title, code_str in scripts.items():
-        st.markdown(f"#### {title}")
+        st.markdown(f"### {title}")
         st.code(code_str, language=lang_map.get(title, "text"))
 
 with tab_charts:
     st.subheader("Visual Charts")
+    vc0, vc1, vc2 = st.columns(3)
+    v_ds_choice = vc0.selectbox(
+        "Dataset for charts",
+        options=["Masked Dataset", "Cleaned Raw Dataset"],
+        key="v_ds_choice",
+    )
+    chart_df = masked_df if v_ds_choice == "Masked Dataset" else cleaned_df
+
     if numeric_cols and cat_cols:
-        vc1, vc2 = st.columns(2)
         v_cat = vc1.selectbox("Category", options=cat_cols, key="v_cat")
         v_num = vc2.selectbox("Numeric metric", options=numeric_cols, key="v_num")
 
-        bar_df = masked_df.groupby(v_cat, dropna=False)[v_num].mean().reset_index()
+        bar_df = chart_df.groupby(v_cat, dropna=False)[v_num].mean().reset_index()
         st.plotly_chart(
-            px.bar(bar_df, x=v_cat, y=v_num, title=f"Mean {v_num} by {v_cat}", template="plotly_dark"),
+            px.bar(
+                bar_df,
+                x=v_cat,
+                y=v_num,
+                title=f"[{v_ds_choice}] Mean {v_num} by {v_cat}",
+                template="plotly_dark",
+            ),
             width="stretch",
         )
         st.plotly_chart(
-            px.box(masked_df, x=v_cat, y=v_num, points="all", title=f"Spread of {v_num} by {v_cat}", template="plotly_dark"),
+            px.box(
+                chart_df,
+                x=v_cat,
+                y=v_num,
+                points="all",
+                title=f"[{v_ds_choice}] Spread of {v_num} by {v_cat}",
+                template="plotly_dark",
+            ),
             width="stretch",
         )
     elif numeric_cols:
-        v_num = st.selectbox("Numeric metric", options=numeric_cols, key="v_num_only")
+        v_num = vc1.selectbox("Numeric metric", options=numeric_cols, key="v_num_only")
         st.plotly_chart(
-            px.histogram(masked_df, x=v_num, nbins=15, title=f"Distribution of {v_num}", template="plotly_dark"),
+            px.histogram(
+                chart_df,
+                x=v_num,
+                nbins=15,
+                title=f"[{v_ds_choice}] Distribution of {v_num}",
+                template="plotly_dark",
+            ),
             width="stretch",
         )
     else:
         st.info("No numeric columns available for charting.")
 
 with tab_chat:
-    st.subheader("AI Chatbox (Masked Context Only)")
-    handoff = _build_ai_handoff_pack(masked_df, selected_pii)
-    with st.expander("View / Copy AI-Ready Masked Prompt Context"):
+    st.subheader("AI Chatbox")
+    chat_ds_choice = st.selectbox(
+        "Dataset context for AI Chatbox & Prompt Pack",
+        options=["Masked Dataset", "Cleaned Raw Dataset"],
+        key="chat_ds_choice",
+    )
+    chat_df = masked_df if chat_ds_choice == "Masked Dataset" else cleaned_df
+    chat_is_masked = chat_ds_choice == "Masked Dataset"
+
+    if not chat_is_masked:
+        st.warning("Cleaned Raw Dataset is selected for AI context. Switch to Masked Dataset for privacy-safe AI sharing.")
+
+    handoff = _build_ai_handoff_pack(chat_df, chat_ds_choice, selected_pii, chat_is_masked)
+    with st.expander("View / Copy AI Context & Prompt Pack"):
         st.code(handoff, language="text")
+        st.download_button(
+            label="Download AI Context Pack (.txt)",
+            data=handoff.encode("utf-8"),
+            file_name=f"marec_ai_context_{'masked' if chat_is_masked else 'cleaned_raw'}.txt",
+            mime="text/plain",
+            key="dl_ai_pack",
+        )
 
     ep1, ep2, ep3 = st.columns(3)
     api_url = ep1.text_input("OpenAI-compatible Base URL", value="https://api.openai.com/v1", key="c_url")
@@ -386,7 +454,7 @@ with tab_chat:
         st.session_state["studio_messages"] = [
             {
                 "role": "assistant",
-                "content": "Ask me about your masked dataset or how to apply Management Consulting (PEST, RICE, BCG, Blue Ocean), People Analytics, and Data Science to the cleaned raw vs. masked files.",
+                "content": "Select Masked Dataset or Cleaned Raw Dataset above, then ask for data insights or PEST, RICE, BCG, and Blue Ocean recommendations.",
             }
         ]
 
@@ -394,7 +462,7 @@ with tab_chat:
         with st.chat_message(m["role"]):
             st.markdown(m["content"])
 
-    prompt_in = st.chat_input("Ask a question about the masked dataset or next steps...")
+    prompt_in = st.chat_input("Ask a question about the selected dataset or next steps...")
     if prompt_in:
         st.session_state["studio_messages"].append({"role": "user", "content": prompt_in})
         with st.chat_message("user"):
@@ -405,9 +473,9 @@ with tab_chat:
                 msgs = [{"role": "system", "content": handoff}] + st.session_state["studio_messages"]
                 ans = _call_openai_compatible_chat(api_url, api_key, api_model, msgs)
             except Exception as err:
-                ans = f"Endpoint fallback ({err}).\n\n" + _local_assistant_reply(prompt_in, masked_df)
+                ans = f"Endpoint fallback ({err}).\n\n" + _local_assistant_reply(prompt_in, chat_df, chat_ds_choice)
         else:
-            ans = _local_assistant_reply(prompt_in, masked_df)
+            ans = _local_assistant_reply(prompt_in, chat_df, chat_ds_choice)
 
         st.session_state["studio_messages"].append({"role": "assistant", "content": ans})
         with st.chat_message("assistant"):
