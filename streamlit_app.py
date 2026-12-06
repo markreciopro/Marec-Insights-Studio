@@ -10,6 +10,7 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
+from src.ai_code_advisor import build_chat_guidance_with_code, generate_discipline_scripts
 from src.dev_consulting_studio import build_consulting_people_ds_tables, generate_dev_artifacts
 from src.etl_privacy_engine import (
     build_sanitized_fake_data,
@@ -227,9 +228,79 @@ with ins_tab3:
     st.dataframe(pack["ds_df"], use_container_width=True, hide_index=True)
 
 with ins_tab4:
+    st.markdown("### AI Chatbox, Ask Approach & Recommended Scripts (Python, R, Power BI, SQL)")
+    st.caption(
+        "Defaults to Sanitized Fake Data for privacy-safe AI collaboration, while generating "
+        "tailored Python, R, Power BI (DAX), and SQL scripts for People Analytics, Data Science, "
+        "and Management Consulting (PEST, RICE, BCG, Blue Ocean)."
+    )
+
+    ch_col1, ch_col2 = st.columns([1.2, 1.8])
+    chat_approach = ch_col1.selectbox(
+        "Approach / Discipline",
+        ["All Approaches", "People Analytics", "Data Science", "Management Consulting"],
+        key=f"chat_app_{sig}",
+    )
+    user_ask_input = ch_col2.text_input(
+        "Your Ask / Analytical Objective",
+        value="Identify top segments, workload/metric drivers, and actionable next steps.",
+        key=f"chat_ask_{sig}",
+    )
+
+    chat_scripts = generate_discipline_scripts(
+        approach=chat_approach,
+        user_ask=user_ask_input,
+        table_name=selected_table,
+        sql_prefix=sql_prefix,
+        dataset_label=c_ds_choice,
+        num_col=numeric_cols[0] if numeric_cols else None,
+        cat_col=cat_cols[0] if cat_cols else None,
+        columns=list(cleaned_df.columns),
+    )
+
+    with st.expander("⚡ Recommended Code & Scripts for Your Ask (Python, R, Power BI DAX, SQL)", expanded=True):
+        sc_t1, sc_t2, sc_t3, sc_t4 = st.tabs(["Python", "R", "Power BI (DAX)", "SQL"])
+        with sc_t1:
+            st.code(chat_scripts["Python"], language="python")
+            st.download_button(
+                "Download Recommended Python (.py)",
+                data=chat_scripts["Python"].encode("utf-8"),
+                file_name=f"{selected_table}_recommended_analysis.py",
+                mime="text/x-python",
+                key=f"dl_ai_py_{sig}",
+            )
+        with sc_t2:
+            st.code(chat_scripts["R"], language="r")
+            st.download_button(
+                "Download Recommended R (.R)",
+                data=chat_scripts["R"].encode("utf-8"),
+                file_name=f"{selected_table}_recommended_analysis.R",
+                mime="text/plain",
+                key=f"dl_ai_r_{sig}",
+            )
+        with sc_t3:
+            st.code(chat_scripts["Power BI (DAX)"], language="dax")
+            st.download_button(
+                "Download Power BI DAX (.txt)",
+                data=chat_scripts["Power BI (DAX)"].encode("utf-8"),
+                file_name=f"{selected_table}_recommended_dax.txt",
+                mime="text/plain",
+                key=f"dl_ai_dax_{sig}",
+            )
+        with sc_t4:
+            st.code(chat_scripts["SQL"], language="sql")
+            st.download_button(
+                "Download Recommended SQL (.sql)",
+                data=chat_scripts["SQL"].encode("utf-8"),
+                file_name=f"{selected_table}_recommended_query.sql",
+                mime="application/sql",
+                key=f"dl_ai_sql_{sig}",
+            )
+
     ctx_summary = (
-        f"Table: {selected_table} | Dataset: {c_ds_choice} | Rows: {len(active_ins_df)} | "
-        f"Columns: {', '.join(map(str, active_ins_df.columns))}\nSample CSV:\n{active_ins_df.head(8).to_csv(index=False)}"
+        f"Table: {selected_table} | Dataset: {c_ds_choice} | Approach: {chat_approach} | Ask: {user_ask_input}\n"
+        f"Rows: {len(active_ins_df)} | Columns: {', '.join(map(str, active_ins_df.columns))}\n"
+        f"Sample CSV:\n{active_ins_df.head(8).to_csv(index=False)}"
     )
     with st.expander("Copy AI Context Pack"):
         st.code(ctx_summary, language="text")
@@ -241,14 +312,21 @@ with ins_tab4:
 
     if "studio_chat_msgs" not in st.session_state:
         st.session_state["studio_chat_msgs"] = [
-            {"role": "assistant", "content": "Ask about this table's metrics, privacy/noise impact, or PEST, RICE, BCG, and Blue Ocean recommendations."}
+            {
+                "role": "assistant",
+                "content": (
+                    "Ask about your dataset, privacy/noise tradeoffs, or request **Python**, **R**, "
+                    "**Power BI (DAX)**, and **SQL** scripts for **People Analytics**, **Data Science**, "
+                    "or **Management Consulting (PEST, RICE, BCG, Blue Ocean)**."
+                ),
+            }
         ]
 
     for m in st.session_state["studio_chat_msgs"]:
         with st.chat_message(m["role"]):
             st.markdown(m["content"])
 
-    u_msg = st.chat_input("Ask a question about your active dataset...")
+    u_msg = st.chat_input("Ask a question or request Python, R, Power BI, or SQL code for your ask...")
     if u_msg:
         st.session_state["studio_chat_msgs"].append({"role": "user", "content": u_msg})
         with st.chat_message("user"):
@@ -256,19 +334,39 @@ with ins_tab4:
 
         if b_key.strip() or ("localhost" in b_url or "127.0.0.1" in b_url):
             try:
-                msgs = [{"role": "system", "content": ctx_summary}] + st.session_state["studio_chat_msgs"]
+                system_guide = (
+                    f"{ctx_summary}\n\n"
+                    f"Always respect data privacy and provide clear, runnable Python, R, Power BI DAX, and SQL "
+                    f"when relevant to {chat_approach} and the user's ask: {user_ask_input}."
+                )
+                msgs = [{"role": "system", "content": system_guide}] + st.session_state["studio_chat_msgs"]
                 reply = _call_openai_chat(b_url, b_key, b_mod, msgs)
             except Exception as err:
-                reply = f"Endpoint fallback ({err}). Table `{selected_table}` ({c_ds_choice}) has {len(active_ins_df)} rows and {len(active_ins_df.columns)} columns."
+                reply = (
+                    f"Endpoint fallback ({err}).\n\n"
+                    + build_chat_guidance_with_code(
+                        prompt=u_msg,
+                        approach=chat_approach,
+                        user_ask=user_ask_input,
+                        df=active_ins_df,
+                        table_name=selected_table,
+                        sql_prefix=sql_prefix,
+                        dataset_label=c_ds_choice,
+                        num_col=numeric_cols[0] if numeric_cols else None,
+                        cat_col=cat_cols[0] if cat_cols else None,
+                    )
+                )
         else:
-            num_bits = []
-            for nc in numeric_cols[:3]:
-                s = pd.to_numeric(active_ins_df[nc], errors="coerce").dropna()
-                if not s.empty:
-                    num_bits.append(f"{nc}: mean={s.mean():.2f}, sum={s.sum():.2f}")
-            reply = (
-                f"[{selected_table} — {c_ds_choice}] {len(active_ins_df)} rows × {len(active_ins_df.columns)} cols. "
-                + (" | ".join(num_bits) if num_bits else "No numeric columns.")
+            reply = build_chat_guidance_with_code(
+                prompt=u_msg,
+                approach=chat_approach,
+                user_ask=user_ask_input,
+                df=active_ins_df,
+                table_name=selected_table,
+                sql_prefix=sql_prefix,
+                dataset_label=c_ds_choice,
+                num_col=numeric_cols[0] if numeric_cols else None,
+                cat_col=cat_cols[0] if cat_cols else None,
             )
 
         st.session_state["studio_chat_msgs"].append({"role": "assistant", "content": reply})
