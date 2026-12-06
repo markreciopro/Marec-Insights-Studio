@@ -325,15 +325,44 @@ PII_PATTERNS: Dict[str, re.Pattern[str]] = {
 PII_HINTS: Tuple[str, ...] = (
     "name", "full_name", "first_name", "last_name", "employee_name", "guest_name",
     "email", "mail", "phone", "mobile", "ssn", "address", "dob", "birth",
-    "employee_id", "emp_id", "customer_id", "guest_id", "patient", "hipaa",
-    "medical", "diagnosis", "salary", "pay_rate", "compensation",
+    "employee_id", "emp_id", "customer_id", "guest_id",
+)
+
+HIPAA_HINTS: Tuple[str, ...] = (
+    "hipaa", "medical", "health", "diagnosis", "icd", "cpt", "patient",
+    "prescription", "rx", "injury", "workers_comp", "work_comp", "disability",
+    "fmla", "leave_reason", "accommodation", "clinical", "provider",
+)
+
+PAYROLL_HINTS: Tuple[str, ...] = (
+    "salary", "wage", "pay_rate", "hourly_rate", "compensation", "bonus",
+    "commission", "deduction", "garnishment", "net_pay", "gross_pay",
+)
+
+IP_HINTS: Tuple[str, ...] = (
+    "proprietary", "ip_", "trade_secret", "secret", "vendor", "client_name",
+    "account_name", "property_name", "contract", "pricing_rule", "formula",
 )
 
 SENSITIVE_TEXT_PATTERNS: List[Tuple[str, re.Pattern[str]]] = [
     ("EMAIL", re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")),
     ("SSN", re.compile(r"\b\d{3}-\d{2}-\d{4}\b")),
     ("PHONE", re.compile(r"(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}")),
-    ("HIPAA_TERM", re.compile(r"\b(hipaa|diagnosis|medical|clinical|patient|prescription|injury|workers?\s*comp|disability|fmla|leave\s*reason)\b", re.IGNORECASE)),
+    ("MRN_ICD", re.compile(r"\b(?:MRN|ICD-?10|CPT)\s*[:#-]?\s*[A-Z0-9.-]+\b", re.IGNORECASE)),
+    (
+        "HIPAA_TERM",
+        re.compile(
+            r"\b(hipaa|diagnosis|medical|clinical|patient|prescription|injury|workers?\s*comp|disability|fmla|leave\s*reason|accommodation)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "IP_TERM",
+        re.compile(
+            r"\b(proprietary|trade\s*secret|confidential\s*ip|custom\s*formula|proprietary\s*algorithm|rate\s*card)\b",
+            re.IGNORECASE,
+        ),
+    ),
 ]
 
 DERIVED_SUFFIXES: Tuple[str, ...] = ("_char_len", "_has_alert")
@@ -509,26 +538,55 @@ def parse_unstructured_columns(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
-def detect_pii_columns(df: pd.DataFrame) -> List[str]:
+def _compile_custom_patterns(custom_regex_text: str) -> List[Tuple[str, re.Pattern[str]]]:
+    compiled: List[Tuple[str, re.Pattern[str]]] = []
+    if not custom_regex_text.strip():
+        return compiled
+    for idx, line in enumerate(custom_regex_text.splitlines(), start=1):
+        pat_str = line.strip()
+        if not pat_str or pat_str.startswith("#"):
+            continue
+        try:
+            compiled.append((f"CUSTOM_{idx}", re.compile(pat_str, re.IGNORECASE)))
+        except re.error:
+            continue
+    return compiled
+
+
+def detect_pii_columns(
+    df: pd.DataFrame,
+    extra_hints: Optional[List[str]] = None,
+    extra_patterns: Optional[List[Tuple[str, re.Pattern[str]]]] = None,
+) -> List[str]:
     flagged: List[str] = []
+    all_hints = PII_HINTS + HIPAA_HINTS + PAYROLL_HINTS + IP_HINTS + tuple(
+        h.strip().lower() for h in (extra_hints or []) if h.strip()
+    )
+    all_patterns = list(PII_PATTERNS.values()) + [p for _, p in (extra_patterns or [])]
+
     for col in df.columns:
         c_low = str(col).strip().lower()
         if c_low.endswith(DERIVED_SUFFIXES):
             continue
-        if any(h in c_low for h in PII_HINTS):
+        if any(h in c_low for h in all_hints):
             flagged.append(col)
             continue
         s = df[col].dropna().astype(str).head(100)
         if s.empty:
             continue
-        for pat in PII_PATTERNS.values():
+        for pat in all_patterns:
             if float(s.str.contains(pat, regex=True).mean()) >= 0.25:
                 flagged.append(col)
                 break
     return flagged
 
 
-def clean_and_score_table(df: pd.DataFrame, parse_text: bool = True) -> Tuple[pd.DataFrame, HealthScorecard]:
+def clean_and_score_table(
+    df: pd.DataFrame,
+    parse_text: bool = True,
+    extra_hints: Optional[List[str]] = None,
+    extra_patterns: Optional[List[Tuple[str, re.Pattern[str]]]] = None,
+) -> Tuple[pd.DataFrame, HealthScorecard]:
     working = df.copy()
     working.columns = [str(c).strip() for c in working.columns]
 
@@ -549,7 +607,7 @@ def clean_and_score_table(df: pd.DataFrame, parse_text: bool = True) -> Tuple[pd
 
     cleaned = working.drop_duplicates().reset_index(drop=True)
     missing_after = int(cleaned.isna().sum().sum())
-    pii_cols = detect_pii_columns(cleaned)
+    pii_cols = detect_pii_columns(cleaned, extra_hints=extra_hints, extra_patterns=extra_patterns)
     completeness = round(max(0.0, (1.0 - (missing_before / total_cells)) * 100.0), 1)
 
     scorecard = HealthScorecard(
@@ -562,9 +620,12 @@ def clean_and_score_table(df: pd.DataFrame, parse_text: bool = True) -> Tuple[pd
     return cleaned, scorecard
 
 
-def _scrub_inline_sensitive_text(val: str) -> str:
+def _scrub_inline_sensitive_text(
+    val: str,
+    extra_patterns: Optional[List[Tuple[str, re.Pattern[str]]]] = None,
+) -> str:
     txt = val
-    for tag, pat in SENSITIVE_TEXT_PATTERNS:
+    for tag, pat in SENSITIVE_TEXT_PATTERNS + (extra_patterns or []):
         txt = pat.sub(f"[{tag}_MASKED]", txt)
     return txt
 
@@ -574,6 +635,7 @@ def build_sanitized_fake_data(
     noise_pct: float,
     pii_cols: List[str],
     seed: int = 42,
+    extra_patterns: Optional[List[Tuple[str, re.Pattern[str]]]] = None,
 ) -> pd.DataFrame:
     """Preserves raw schema, row count, and data types while masking PII/HR/HIPAA/IP fields
     and optionally adding Laplace noise to numeric columns for safe public AI review."""
@@ -597,12 +659,12 @@ def build_sanitized_fake_data(
                     masked_vals.append(token_map[s_val])
             sanitized[col] = masked_vals
 
-    # 2. Scrub any inline PII/HIPAA patterns inside remaining text columns while keeping structure
+    # 2. Scrub any inline PII/HIPAA/IP patterns inside remaining text columns while keeping structure
     for col in sanitized.select_dtypes(include=["object", "string"]).columns:
         if col in pii_cols or str(col).endswith(DERIVED_SUFFIXES):
             continue
         sanitized[col] = [
-            _scrub_inline_sensitive_text(str(v)) if pd.notna(v) else np.nan
+            _scrub_inline_sensitive_text(str(v), extra_patterns=extra_patterns) if pd.notna(v) else np.nan
             for v in sanitized[col]
         ]
 
@@ -1202,18 +1264,6 @@ else:
     st.caption(f"Working with: `{selected_table}`")
 
 raw_table_df = sources_map[selected_table]
-cleaned_df, scorecard = clean_and_score_table(raw_table_df, parse_text=parse_text_cols)
-sanitized_df = build_sanitized_fake_data(
-    cleaned_df=cleaned_df,
-    noise_pct=float(noise_pct),
-    pii_cols=scorecard.pii_column_names,
-    seed=42,
-)
-
-sig = hashlib.md5(f"{selected_table}|{noise_pct}|{parse_text_cols}|{len(cleaned_df)}".encode("utf-8")).hexdigest()[:8]
-
-numeric_cols = [c for c in cleaned_df.select_dtypes(include=["number"]).columns if not str(c).endswith(DERIVED_SUFFIXES)]
-cat_cols = segment_candidates(cleaned_df, scorecard.pii_column_names)
 
 st.markdown("### Step 2 · What do you want to do?")
 view = st.radio(
@@ -1223,6 +1273,46 @@ view = st.radio(
     label_visibility="collapsed",
     key="task_view",
 )
+
+custom_hints_list: List[str] = []
+custom_regex_patterns: List[Tuple[str, re.Pattern[str]]] = []
+
+if view == VIEW_CLEAN:
+    with st.expander("🧩 Custom masking rules for HIPAA, payroll & IP (optional)", expanded=False):
+        c_hints_raw = st.text_input(
+            "Extra sensitive column name keywords (comma-separated)",
+            value="badge_id, pt_code, cap_rate, room_block_rule",
+            key=f"c_hints_{selected_table}",
+        )
+        c_regex_raw = st.text_area(
+            "Extra regex patterns to redact inside text columns (one regex per line)",
+            value="\\bBADGE-?\\d+\\b\n\\bCASE-?\\d+\\b",
+            height=75,
+            key=f"c_regex_{selected_table}",
+        )
+        custom_hints_list = [x.strip() for x in c_hints_raw.split(",") if x.strip()]
+        custom_regex_patterns = _compile_custom_patterns(c_regex_raw)
+
+cleaned_df, scorecard = clean_and_score_table(
+    raw_table_df,
+    parse_text=parse_text_cols,
+    extra_hints=custom_hints_list,
+    extra_patterns=custom_regex_patterns,
+)
+sanitized_df = build_sanitized_fake_data(
+    cleaned_df=cleaned_df,
+    noise_pct=float(noise_pct),
+    pii_cols=scorecard.pii_column_names,
+    seed=42,
+    extra_patterns=custom_regex_patterns,
+)
+
+sig = hashlib.md5(
+    f"{selected_table}|{noise_pct}|{parse_text_cols}|{len(cleaned_df)}|{','.join(custom_hints_list)}|{len(custom_regex_patterns)}".encode("utf-8")
+).hexdigest()[:8]
+
+numeric_cols = [c for c in cleaned_df.select_dtypes(include=["number"]).columns if not str(c).endswith(DERIVED_SUFFIXES)]
+cat_cols = segment_candidates(cleaned_df, scorecard.pii_column_names)
 
 
 # ---------------------------------------------------------------------------
@@ -1286,7 +1376,7 @@ if view == VIEW_CLEAN:
 
     with st.expander("🛡️ How MAREC protects HR, HIPAA & IP data before public AI review"):
         st.markdown(
-            "1. **Keep raw structure, mask sensitive identifiers.** PII, HR IDs, HIPAA/medical terms, and inline patterns are masked (`MASK_XXXXXX` / `[TAG_MASKED]`) while preserving row/column layout.\n"
+            "1. **Keep raw structure, mask sensitive identifiers.** PII, HR/payroll fields, HIPAA/medical terms, IP terms, and inline patterns are masked (`MASK_XXXXXX` / `[TAG_MASKED]`) while preserving row/column layout.\n"
             "2. **Review safely in public AI chat boxes.** Share the masked copy or schema brief with public AI tools so sensitive HR, HIPAA, or proprietary IP is never exposed or logged.\n"
             "3. **Run real data locally.** Execute SQL, Python, or R scripts on unmasked files behind your own firewall."
         )
