@@ -236,6 +236,39 @@ k2.metric("Rows Out", report.rows_out)
 k3.metric("Duplicates Removed", report.duplicates_removed)
 k4.metric("PII Columns Masked", len(report.pii_columns_processed))
 
+st.markdown("#### Quick Separate CSV Downloads")
+qd1, qd2, qd3 = st.columns(3)
+with qd1:
+    st.download_button(
+        "1) Download Cleaned Raw CSV",
+        data=_to_csv_bytes(cleaned_df),
+        file_name="marec_insights_cleaned_raw.csv",
+        mime="text/csv",
+        use_container_width=True,
+        key=f"quick_dl_raw_{sig}",
+    )
+with qd2:
+    st.download_button(
+        "2) Download Masked Dataset CSV",
+        data=_to_csv_bytes(masked_df),
+        file_name="marec_insights_masked_dataset.csv",
+        mime="text/csv",
+        use_container_width=True,
+        key=f"quick_dl_mask_{sig}",
+    )
+with qd3:
+    if not crosswalk_df.empty:
+        st.download_button(
+            "3) Download Crosswalk CSV (Local)",
+            data=_to_csv_bytes(crosswalk_df),
+            file_name="marec_insights_crosswalk.csv",
+            mime="text/csv",
+            use_container_width=True,
+            key=f"quick_dl_cw_{sig}",
+        )
+    else:
+        st.caption("Crosswalk CSV available when HMAC Token mode is active.")
+
 (
     tab_prep,
     tab_consult,
@@ -260,16 +293,19 @@ with tab_prep:
     c_left, c_right = st.columns(2)
     with c_left:
         st.subheader("Cleaned Raw Dataset")
+        st.caption("Unmasked cleaned rows for secure local / authorized HR & modeling workflows.")
         st.dataframe(cleaned_df, use_container_width=True, hide_index=True)
         st.download_button(
             "Download marec_insights_cleaned_raw.csv",
             data=_to_csv_bytes(cleaned_df),
             file_name="marec_insights_cleaned_raw.csv",
             mime="text/csv",
+            use_container_width=True,
             key=f"dl_raw_{sig}",
         )
     with c_right:
         st.subheader("Masked Dataset")
+        st.caption("Protected rows ready for AI platforms, external sharing, and team dashboards.")
         st.dataframe(masked_df, use_container_width=True, hide_index=True)
         b1, b2 = st.columns(2)
         with b1:
@@ -278,6 +314,7 @@ with tab_prep:
                 data=_to_csv_bytes(masked_df),
                 file_name="marec_insights_masked_dataset.csv",
                 mime="text/csv",
+                use_container_width=True,
                 key=f"dl_mask_{sig}",
             )
         with b2:
@@ -287,6 +324,7 @@ with tab_prep:
                     data=_to_csv_bytes(crosswalk_df),
                     file_name="marec_insights_crosswalk.csv",
                     mime="text/csv",
+                    use_container_width=True,
                     key=f"dl_cw_{sig}",
                 )
 
