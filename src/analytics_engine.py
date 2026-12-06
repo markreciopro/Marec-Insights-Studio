@@ -4,287 +4,295 @@ from typing import Dict, List, Optional
 import pandas as pd
 
 
-def _dataset_stats(df: pd.DataFrame, num_col: Optional[str], cat_col: Optional[str]) -> Dict[str, object]:
-    rows_n = len(df)
-    missing_pct = round(float(df.isna().mean().mean() * 100), 1) if rows_n and len(df.columns) else 0.0
-    top_seg = "N/A"
-    bot_seg = "N/A"
-    top_mean = 0.0
-    bot_mean = 0.0
-    overall_mean = 0.0
-    overall_std = 0.0
+def build_column_audit(
+    cleaned_df: pd.DataFrame,
+    masked_df: pd.DataFrame,
+    pii_cols: List[str],
+    noisy_cols: List[str],
+) -> pd.DataFrame:
+    """Summarize per-column data types, missingness, and privacy handling."""
+    rows = []
+    for col in cleaned_df.columns:
+        null_pct = round(float(cleaned_df[col].isna().mean() * 100), 1) if len(cleaned_df) else 0.0
+        changed = False
+        if col in masked_df.columns:
+            changed = not cleaned_df[col].fillna("__NA__").astype(str).equals(
+                masked_df[col].fillna("__NA__").astype(str)
+            )
+        status = "Unchanged"
+        if col in pii_cols:
+            status = "PII Masked / Tokenized"
+        elif col in noisy_cols:
+            status = "Laplace Noised"
+        elif changed:
+            status = "Transformed"
 
-    if num_col and num_col in df.columns:
-        s = pd.to_numeric(df[num_col], errors="coerce").dropna()
-        if not s.empty:
-            overall_mean = round(float(s.mean()), 2)
-            std_val = s.std(ddof=1) if len(s) > 1 else 0.0
-            overall_std = round(float(std_val), 2) if pd.notna(std_val) else 0.0
+        rows.append(
+            {
+                "Column": str(col),
+                "Dtype": str(cleaned_df[col].dtype),
+                "Missing %": null_pct,
+                "Unique (Cleaned)": int(cleaned_df[col].nunique(dropna=True)),
+                "Privacy Status": status,
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def build_consulting_pack(
+    df: pd.DataFrame,
+    dataset_label: str,
+    is_masked: bool,
+    num_col: Optional[str],
+    cat_col: Optional[str],
+    reach: int,
+    impact: float,
+    confidence_pct: int,
+    effort_weeks: float,
+) -> Dict[str, object]:
+    """Generate PEST, RICE scoring, BCG portfolio mapping, and Blue Ocean (ERRC) items."""
+    rice_score = round((reach * impact * (confidence_pct / 100.0)) / max(effort_weeks, 0.25), 1)
+
+    pest_rows = [
+        {
+            "Pillar": "Political & Regulatory",
+            "Observation": f"[{dataset_label}] Data privacy rules, scheduling laws, and wage policies govern how {len(df)} records are stored and shared.",
+            "Action": "Keep Cleaned Raw restricted locally; use Masked Dataset for external/AI collaboration.",
+        },
+        {
+            "Pillar": "Economic",
+            "Observation": f"[{dataset_label}] Labor cost efficiency and revenue capture remain primary margin levers.",
+            "Action": "Target peak-hour cost spikes and high-yield segments before adding headcount.",
+        },
+        {
+            "Pillar": "Social",
+            "Observation": f"[{dataset_label}] Workforce schedule predictability and cross-team flexibility drive morale and retention.",
+            "Action": "Reduce last-minute shift volatility and reward multi-skill readiness.",
+        },
+        {
+            "Pillar": "Technological",
+            "Observation": f"[{dataset_label}] Automated cleaning, pseudonymization, and BI pipelines reduce manual spreadsheet errors.",
+            "Action": "Standardize repeatable scripts on downloaded CSVs rather than ad-hoc edits.",
+        },
+    ]
+
+    bcg_rows: List[Dict[str, str]] = []
+    if cat_col and num_col and cat_col in df.columns and num_col in df.columns:
+        temp = df[[cat_col, num_col]].copy()
+        temp[num_col] = pd.to_numeric(temp[num_col], errors="coerce")
+        grp = temp.groupby(cat_col, dropna=False)[num_col].agg(["count", "mean"]).dropna()
+        if not grp.empty:
+            med_cnt = grp["count"].median()
+            med_val = grp["mean"].median()
+            for seg, r in grp.iterrows():
+                high_vol = r["count"] >= med_cnt
+                high_val = r["mean"] >= med_val
+                if high_vol and high_val:
+                    quadrant = "Star (High Volume, High Metric)"
+                    move = "Invest in capacity & quality"
+                elif high_vol and not high_val:
+                    quadrant = "Cash Cow / Core Volume (High Volume, Lower Metric)"
+                    move = "Protect efficiency & trim waste"
+                elif (not high_vol) and high_val:
+                    quadrant = "Question Mark / Niche High Metric"
+                    move = "Pilot & test scalability"
+                else:
+                    quadrant = "Dog / Low Volume, Lower Metric"
+                    move = "Review, bundle, or phase out"
+                bcg_rows.append(
+                    {
+                        "Segment": str(seg),
+                        "Records": int(r["count"]),
+                        f"Avg {num_col}": round(float(r["mean"]), 2),
+                        "BCG Position": quadrant,
+                        "Strategic Move": move,
+                    }
+                )
+
+    blue_ocean_rows = [
+        {"ERRC Lever": "Eliminate", "Initiative": "Manual spreadsheet patching & unmasked raw data in AI prompts"},
+        {"ERRC Lever": "Reduce", "Initiative": "Last-minute shift gaps, duplicate entries, and unbudgeted overtime spikes"},
+        {"ERRC Lever": "Raise", "Initiative": "Cross-trained coverage, schedule transparency, and repeatable BI/DS checks"},
+        {"ERRC Lever": "Create", "Initiative": "Shared flex-talent & demand-alignment playbook ('Revenue up, labor down.')"},
+    ]
+
+    return {
+        "rice_score": rice_score,
+        "handling_note": (
+            "Masked Dataset active: safe for AI chat, external sharing, and scenario planning."
+            if is_masked
+            else "Cleaned Raw Dataset active: keep inside secure/local workflows; avoid external AI tools."
+        ),
+        "pest_df": pd.DataFrame(pest_rows),
+        "bcg_df": pd.DataFrame(bcg_rows),
+        "errc_df": pd.DataFrame(blue_ocean_rows),
+    }
+
+
+def build_people_analytics_pack(
+    df: pd.DataFrame,
+    dataset_label: str,
+    is_masked: bool,
+    pii_cols: List[str],
+    num_col: Optional[str],
+    cat_col: Optional[str],
+) -> Dict[str, object]:
+    """Generate People Analytics summary metrics and workforce/HR recommendations."""
+    rows_n = len(df)
+    pii_count = len(pii_cols)
+    top_group = "N/A"
+    top_avg = 0.0
+    spread_ratio = 0.0
 
     if cat_col and num_col and cat_col in df.columns and num_col in df.columns:
         temp = df[[cat_col, num_col]].copy()
         temp[num_col] = pd.to_numeric(temp[num_col], errors="coerce")
         grp = temp.groupby(cat_col, dropna=False)[num_col].mean().dropna().sort_values(ascending=False)
         if not grp.empty:
-            top_seg = str(grp.index[0])
-            top_mean = round(float(grp.iloc[0]), 2)
-            bot_seg = str(grp.index[-1])
-            bot_mean = round(float(grp.iloc[-1]), 2)
+            top_group = str(grp.index[0])
+            top_avg = round(float(grp.iloc[0]), 2)
+            low_avg = float(grp.iloc[-1])
+            spread_ratio = round(float(grp.iloc[0]) / low_avg, 2) if low_avg > 0 else 0.0
 
-    return {
-        "rows": rows_n,
-        "cols": len(df.columns),
-        "missing_pct": missing_pct,
-        "top_seg": top_seg,
-        "bot_seg": bot_seg,
-        "top_mean": top_mean,
-        "bot_mean": bot_mean,
-        "overall_mean": overall_mean,
-        "overall_std": overall_std,
-    }
-
-
-def extract_discipline_insights(
-    active_df: pd.DataFrame,
-    dataset_label: str,
-    pii_cols: List[str],
-    num_col: Optional[str],
-    cat_col: Optional[str],
-    is_masked: bool,
-) -> Dict[str, List[Dict[str, str]]]:
-    st_info = _dataset_stats(active_df, num_col, cat_col)
-    metric_label = num_col or "selected metric"
-    seg_label = cat_col or "segment"
-    handling_rule = (
-        "Safe for AI prompts, external collaborators, and shared reporting; pair with local crosswalk only when re-ID is authorized."
-        if is_masked
-        else "Contains unmasked/cleaned raw fields—keep in local/restricted environments and avoid pasting into external AI tools."
-    )
-
-    consulting_items = [
+    actions = [
         {
-            "Active Dataset": dataset_label,
-            "Framework": "PEST",
-            "Insight": f"[{dataset_label}] {st_info['rows']} rows x {st_info['cols']} cols ({st_info['missing_pct']}% missing) under evolving wage, scheduling, and data-privacy expectations.",
-            "Recommended Next Step": handling_rule,
-        },
-        {
-            "Active Dataset": dataset_label,
-            "Framework": "RICE",
-            "Insight": f"[{dataset_label}] {len(pii_cols)} PII/ID column(s) tracked; '{st_info['top_seg']}' leads '{metric_label}' at {st_info['top_mean']} vs. '{st_info['bot_seg']}' at {st_info['bot_mean']}.",
-            "Recommended Next Step": "Rank operational fixes by (Reach x Impact x Confidence) / Effort so quick-win schedule/process improvements ship first.",
-        },
-        {
-            "Active Dataset": dataset_label,
-            "Framework": "BCG Matrix",
-            "Insight": f"[{dataset_label}] '{seg_label}' spread runs from {st_info['bot_mean']} ('{st_info['bot_seg']}') to {st_info['top_mean']} ('{st_info['top_seg']}').",
-            "Recommended Next Step": "Protect high-return Cash Cows, resource high-growth Stars, pilot Question Marks, and trim Dogs.",
-        },
-        {
-            "Active Dataset": dataset_label,
-            "Framework": "Blue Ocean (ERRC)",
-            "Insight": f"[{dataset_label}] Opportunities exist to eliminate manual rework and raise cross-team agility.",
-            "Recommended Next Step": "Eliminate manual spreadsheet patching & risky raw-data sharing; raise cross-training & schedule clarity ('Revenue up, labor down.').",
-        },
-    ]
-
-    people_items = [
-        {
-            "Active Dataset": dataset_label,
-            "Focus Area": "Workload & Overtime / Activity",
-            "Insight": f"[{dataset_label}] '{metric_label}' mean is {st_info['overall_mean']} (SD={st_info['overall_std']}), highest in '{st_info['top_seg']}' ({st_info['top_mean']}).",
-            "Recommended Next Step": (
-                "Audit individual/record-level spikes locally for manager check-ins and fatigue prevention."
+            "People Lens": "Cohort & Workload Balance",
+            "Finding": f"[{dataset_label}] Top group '{top_group}' averages {top_avg} on '{num_col or 'metric'}' ({spread_ratio}x lowest group).",
+            "Recommendation": (
+                "Inspect individual/shift records locally to spot burnout, fatigue, or uneven overtime."
                 if not is_masked
-                else "Compare department/group averages and tokenized cohort trends safely across leadership views."
+                else "Compare cohort/group averages safely without exposing individual employee identities."
             ),
         },
         {
-            "Active Dataset": dataset_label,
-            "Focus Area": "Cross-Training & Retention",
-            "Insight": f"[{dataset_label}] Gap between '{st_info['top_seg']}' ({st_info['top_mean']}) and '{st_info['bot_seg']}' ({st_info['bot_mean']}) highlights capacity imbalance.",
-            "Recommended Next Step": "Build cross-trained float pools across peak/off-peak segments to stabilize coverage and retention.",
+            "People Lens": "Cross-Training & Mobility",
+            "Finding": f"[{dataset_label}] {rows_n} records available for cross-functional staffing and retention review.",
+            "Recommendation": "Cross-train staff across peak and quieter segments so coverage flexes without excessive overtime.",
         },
-    ]
-
-    data_science_items = [
         {
-            "Active Dataset": dataset_label,
-            "Focus Area": "Data Readiness & Integrity",
-            "Insight": f"[{dataset_label}] {st_info['rows']} clean records with {st_info['missing_pct']}% average cell missingness.",
-            "Recommended Next Step": (
-                "Run exact type enforcement, outlier checks, and baseline statistical/ML training in local Python/R."
+            "People Lens": "HR Privacy & Governance",
+            "Finding": f"[{dataset_label}] {pii_count} PII/ID column(s) identified ({', '.join(pii_cols) if pii_cols else 'none'}).",
+            "Recommendation": (
+                "Restrict raw file access to authorized HR/ops roles and log exports."
                 if not is_masked
-                else "Verify group aggregations and model features on masked/noisy columns before scaling pipelines."
+                else "Keep crosswalk files separate from analytics outputs; re-identify only when authorized."
             ),
-        },
-        {
-            "Active Dataset": dataset_label,
-            "Focus Area": "Model & Pipeline Execution",
-            "Insight": f"[{dataset_label}] Ready for segment forecasting, regression/driver testing, and Power BI KPI modeling on '{metric_label}'.",
-            "Recommended Next Step": "Use the generated Python, R, SQL, and DAX scripts in the Runnable Scripts tab against this exact dataset.",
         },
     ]
 
     return {
-        "Management Consulting (PEST, RICE, BCG, Blue Ocean)": consulting_items,
-        "People Analytics": people_items,
-        "Data Science": data_science_items,
+        "top_group": top_group,
+        "top_avg": top_avg,
+        "spread_ratio": spread_ratio,
+        "actions_df": pd.DataFrame(actions),
     }
 
 
-def generate_runnable_scripts(
-    target_mode: str,
+def generate_ds_scripts(
+    file_choice: str,
     pii_cols: List[str],
     num_col: Optional[str],
     cat_col: Optional[str],
 ) -> Dict[str, str]:
+    """Generate Python and R data science scripts for the downloaded CSV file(s)."""
     safe_num = num_col or "overtime_hours"
     safe_cat = cat_col or "department"
+    target_csv = (
+        "marec_insights_cleaned_raw.csv"
+        if file_choice == "Cleaned Raw CSV"
+        else "marec_insights_masked_dataset.csv"
+    )
     pii_py = repr(pii_cols)
     pii_r = ", ".join(f'"{c}"' for c in pii_cols) if pii_cols else '"full_name", "email"'
 
-    if target_mode == "Cleaned Raw CSV":
-        py_code = f"""import pandas as pd
+    python_ds = f"""import pandas as pd
+import numpy as np
 
-df = pd.read_csv("marec_insights_cleaned_raw.csv")
-print("Cleaned Raw shape:", df.shape)
-print("Missing %:\\n", (df.isna().mean() * 100).round(2))
-
-if "{safe_cat}" in df.columns and "{safe_num}" in df.columns:
-    summary = (
-        df.groupby("{safe_cat}", dropna=False)["{safe_num}"]
-        .agg(count="count", mean="mean", sum="sum")
-        .sort_values("sum", ascending=False)
-    )
-    print(summary.round(2))
-"""
-        r_code = f"""library(dplyr)
-library(readr)
-
-df <- read_csv("marec_insights_cleaned_raw.csv", show_col_types = FALSE)
-glimpse(df)
-
-if (all(c("{safe_cat}", "{safe_num}") %in% names(df))) {{
-  tbl <- df %>%
-    group_by(.data[["{safe_cat}"]]) %>%
-    summarise(
-      n = n(),
-      mean_val = mean(.data[["{safe_num}"]], na.rm = TRUE),
-      total_val = sum(.data[["{safe_num}"]], na.rm = TRUE),
-      .groups = "drop"
-    ) %>%
-    arrange(desc(total_val))
-  print(tbl)
-}}
-"""
-        sql_code = f"""-- Query table loaded from marec_insights_cleaned_raw.csv
-SELECT
-    COALESCE(CAST("{safe_cat}" AS VARCHAR), 'Unassigned') AS segment_group,
-    COUNT(*) AS record_count,
-    ROUND(AVG(CAST("{safe_num}" AS DOUBLE PRECISION))::numeric, 2) AS avg_metric,
-    ROUND(SUM(CAST("{safe_num}" AS DOUBLE PRECISION))::numeric, 2) AS total_metric
-FROM marec_insights_cleaned_raw
-GROUP BY 1
-ORDER BY total_metric DESC;
-"""
-        dax_code = f"""// Load marec_insights_cleaned_raw.csv in local Power BI only
-Cleaned Total {safe_num} = SUM('marec_insights_cleaned_raw'[{safe_num}])
-Cleaned Avg {safe_num} = AVERAGE('marec_insights_cleaned_raw'[{safe_num}])
-"""
-
-    elif target_mode == "Masked CSV":
-        py_code = f"""import pandas as pd
-
-df = pd.read_csv("marec_insights_masked_dataset.csv")
+# Run against downloaded file: {target_csv}
+df = pd.read_csv("{target_csv}")
 pii_cols = {pii_py}
-print("Masked shape:", df.shape)
-print("PII columns checked:", [c for c in pii_cols if c in df.columns])
 
-if "{safe_cat}" in df.columns and "{safe_num}" in df.columns:
-    summary = (
-        df.groupby("{safe_cat}", dropna=False)["{safe_num}"]
-        .agg(count="count", mean="mean", sum="sum")
-        .sort_values("sum", ascending=False)
+# Exclude direct identifier/PII columns when training general statistical/ML models
+feature_df = df.drop(columns=[c for c in pii_cols if c in df.columns], errors="ignore")
+
+num_cols = feature_df.select_dtypes(include=[np.number]).columns.tolist()
+print("Numeric features:", num_cols)
+print(feature_df[num_cols].describe().round(2) if num_cols else "No numeric columns")
+
+if "{safe_cat}" in feature_df.columns and "{safe_num}" in feature_df.columns:
+    agg = (
+        feature_df.groupby("{safe_cat}", dropna=False)["{safe_num}"]
+        .agg(n="count", mean="mean", median="median", std="std")
+        .round(2)
     )
-    print(summary.round(2))
+    print("\\nSegment summary:")
+    print(agg)
 """
-        r_code = f"""library(dplyr)
+
+    r_ds = f"""library(dplyr)
 library(readr)
 
-df <- read_csv("marec_insights_masked_dataset.csv", show_col_types = FALSE)
-safe_df <- df %>% select(-any_of(c({pii_r})))
+# Run against downloaded file: {target_csv}
+df <- read_csv("{target_csv}", show_col_types = FALSE)
 
-if (all(c("{safe_cat}", "{safe_num}") %in% names(safe_df))) {{
-  tbl <- safe_df %>%
+model_df <- df %>%
+  select(-any_of(c({pii_r})))
+
+cat("Rows:", nrow(model_df), "Cols:", ncol(model_df), "\\n")
+
+if (all(c("{safe_cat}", "{safe_num}") %in% names(model_df))) {{
+  stats_tbl <- model_df %>%
     group_by(.data[["{safe_cat}"]]) %>%
     summarise(
       n = n(),
       mean_val = mean(.data[["{safe_num}"]], na.rm = TRUE),
-      total_val = sum(.data[["{safe_num}"]], na.rm = TRUE),
+      median_val = median(.data[["{safe_num}"]], na.rm = TRUE),
+      sd_val = sd(.data[["{safe_num}"]], na.rm = TRUE),
       .groups = "drop"
-    ) %>%
-    arrange(desc(total_val))
-  print(tbl)
+    )
+  print(stats_tbl)
 }}
 """
-        sql_code = f"""-- Query table loaded from marec_insights_masked_dataset.csv
+
+    return {"Python (DS & Feature Prep)": python_ds, "R (Statistical & Modeling Prep)": r_ds}
+
+
+def generate_bi_sql_scripts(
+    file_choice: str,
+    num_col: Optional[str],
+    cat_col: Optional[str],
+) -> Dict[str, str]:
+    """Generate SQL and Power BI DAX scripts for the downloaded CSV file."""
+    safe_num = num_col or "overtime_hours"
+    safe_cat = cat_col or "department"
+    csv_name = (
+        "marec_insights_cleaned_raw.csv"
+        if file_choice == "Cleaned Raw CSV"
+        else "marec_insights_masked_dataset.csv"
+    )
+    table_name = csv_name.replace(".csv", "")
+
+    sql_q = f"""-- Source file: {csv_name}
 SELECT
-    COALESCE(CAST("{safe_cat}" AS VARCHAR), 'Unassigned') AS segment_group,
-    COUNT(*) AS record_count,
-    ROUND(AVG(CAST("{safe_num}" AS DOUBLE PRECISION))::numeric, 2) AS avg_metric,
-    ROUND(SUM(CAST("{safe_num}" AS DOUBLE PRECISION))::numeric, 2) AS total_metric
-FROM marec_insights_masked_dataset
+    COALESCE(CAST("{safe_cat}" AS VARCHAR), 'Unassigned') AS segment_name,
+    COUNT(*) AS total_rows,
+    ROUND(AVG(CAST("{safe_num}" AS DOUBLE PRECISION))::numeric, 2) AS avg_value,
+    ROUND(SUM(CAST("{safe_num}" AS DOUBLE PRECISION))::numeric, 2) AS total_value
+FROM {table_name}
 GROUP BY 1
-ORDER BY total_metric DESC;
+ORDER BY total_value DESC;
 """
-        dax_code = f"""// Load marec_insights_masked_dataset.csv for shared/AI-safe Power BI reporting
-Masked Total {safe_num} = SUM('marec_insights_masked_dataset'[{safe_num}])
-Masked Avg {safe_num} = AVERAGE('marec_insights_masked_dataset'[{safe_num}])
-Masked Share % =
+
+    dax_q = f"""// Load {csv_name} into Power BI as '{table_name}'
+Total {safe_num} = SUM('{table_name}'[{safe_num}])
+
+Average {safe_num} = AVERAGE('{table_name}'[{safe_num}])
+
+Share of Total {safe_num} =
 DIVIDE(
-    SUM('marec_insights_masked_dataset'[{safe_num}]),
-    CALCULATE(SUM('marec_insights_masked_dataset'[{safe_num}]), ALL('marec_insights_masked_dataset'[{safe_cat}]))
+    SUM('{table_name}'[{safe_num}]),
+    CALCULATE(SUM('{table_name}'[{safe_num}]), ALL('{table_name}'[{safe_cat}]))
 )
 """
 
-    else:
-        py_code = f"""import pandas as pd
-
-cleaned_df = pd.read_csv("marec_insights_cleaned_raw.csv")
-masked_df  = pd.read_csv("marec_insights_masked_dataset.csv")
-
-print("Cleaned Raw shape:", cleaned_df.shape)
-print("Masked shape:     ", masked_df.shape)
-
-if "{safe_cat}" in masked_df.columns and "{safe_num}" in masked_df.columns:
-    comp = pd.DataFrame({{
-        "cleaned_mean": cleaned_df.groupby("{safe_cat}", dropna=False)["{safe_num}"].mean(),
-        "masked_mean":  masked_df.groupby("{safe_cat}", dropna=False)["{safe_num}"].mean(),
-    }}).round(2)
-    print(comp)
-"""
-        r_code = f"""library(dplyr)
-library(readr)
-
-cleaned_df <- read_csv("marec_insights_cleaned_raw.csv", show_col_types = FALSE)
-masked_df  <- read_csv("marec_insights_masked_dataset.csv", show_col_types = FALSE)
-
-cat("Cleaned rows:", nrow(cleaned_df), "| Masked rows:", nrow(masked_df), "\\n")
-"""
-        sql_code = f"""-- Compare cleaned raw vs. masked aggregates
-SELECT 'cleaned_raw' AS source_file, COUNT(*) AS row_cnt FROM marec_insights_cleaned_raw
-UNION ALL
-SELECT 'masked_dataset' AS source_file, COUNT(*) AS row_cnt FROM marec_insights_masked_dataset;
-"""
-        dax_code = f"""// Use Masked table for shared reports & Cleaned Raw table only in restricted local models
-Total {safe_num} (Masked) = SUM('marec_insights_masked_dataset'[{safe_num}])
-Total {safe_num} (Cleaned Raw) = SUM('marec_insights_cleaned_raw'[{safe_num}])
-"""
-
-    return {
-        "Python": py_code,
-        "R": r_code,
-        "SQL": sql_code,
-        "Power BI (DAX)": dax_code,
-    }
+    return {"SQL Query": sql_q, "Power BI (DAX Measures)": dax_q}
