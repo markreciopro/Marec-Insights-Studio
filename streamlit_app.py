@@ -384,10 +384,16 @@ class _MarecPDF(FPDF if FPDF is not None else object):
         self.set_font("Helvetica", "", 9.2)
 
     def kv_row(self, label: str, value: str) -> None:
+        self.set_x(self.l_margin)
+        label_w = 48.0
+        avail_w = max(self.w - self.r_margin - (self.l_margin + label_w), 40.0)
+        y_start = self.get_y()
         self.set_font("Helvetica", "B", 9.2)
-        self.cell(52, 5.2, _latin1_safe(f"{label}:"), ln=False)
+        self.cell(label_w, 5.2, _latin1_safe(f"{label}:"), ln=0)
+        self.set_xy(self.l_margin + label_w, y_start)
         self.set_font("Helvetica", "", 9.2)
-        self.multi_cell(0, 5.2, _latin1_safe(value))
+        self.multi_cell(avail_w, 5.2, _latin1_safe(value or "N/A"))
+        self.set_x(self.l_margin)
 
     def body_text(self, text: str) -> None:
         self.set_font("Helvetica", "", 9.2)
