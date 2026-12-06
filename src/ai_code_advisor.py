@@ -15,7 +15,7 @@ def generate_discipline_scripts(
     cat_col: Optional[str],
     columns: List[str],
 ) -> Dict[str, str]:
-    """Generate Python, R, Power BI DAX, and SQL scripts aligned with MAREC's 5-phase approach."""
+    """Generate Python, R, Power BI DAX, SQL, and Tableau scripts aligned with MAREC's 5-phase approach."""
     safe_table = f"{sql_prefix}{table_name}" if sql_prefix else table_name
     num_c = num_col or (columns[0] if columns else "metric_value")
     cat_c = cat_col or (columns[0] if columns else "segment")
@@ -72,6 +72,21 @@ DIVIDE(
     SUM('{safe_table}'[{num_c}]),
     CALCULATE(SUM('{safe_table}'[{num_c}]), ALL('{safe_table}'[{cat_c}]))
 )
+"""
+
+        tableau_script = f"""// Tableau Calculated Fields & View Setup ('{safe_table}')
+// Phase Focus: {phase_focus} | Ask: {ask_clean}
+
+// [Total {num_c}]
+SUM([{num_c}])
+
+// [Avg {num_c}]
+AVG([{num_c}])
+
+// [% Share of Total {num_c}]
+SUM([{num_c}]) / TOTAL(SUM([{num_c}]))
+
+// View Setup: Place [{cat_c}] on Rows, [% Share of Total {num_c}] on Columns, sort descending.
 """
 
         sql_script = f"""-- MAREC Insights — HR Analytics Baseline & Scorecard SQL
@@ -152,6 +167,21 @@ DIVIDE(
 )
 """
 
+        tableau_script = f"""// Tableau Calculated Fields for Variance, Parity & Drift ('{safe_table}')
+// Phase Focus: {phase_focus} | Ask: {ask_clean}
+
+// [Portfolio Avg {num_c}]
+{{ FIXED : AVG([{num_c}]) }}
+
+// [Variance vs Portfolio Avg]
+AVG([{num_c}]) - {{ FIXED : AVG([{num_c}]) }}
+
+// [Segment Parity Index]
+AVG([{num_c}]) / {{ FIXED : MEDIAN([{num_c}]) }}
+
+// View Setup: Box-and-whisker plot of [{num_c}] by [{cat_c}] with reference line for [Portfolio Avg {num_c}].
+"""
+
         sql_script = f"""-- MAREC Insights — People Analytics & Data Science Signal-vs-Noise & Fairness SQL
 -- Phase Focus: {phase_focus} | Ask: {ask_clean}
 WITH portfolio AS (
@@ -173,7 +203,6 @@ ORDER BY segment_mean DESC;
 """
 
     else:
-        # Management Consulting & Full Integrated 5-Phase Approach
         python_script = f"""import pandas as pd
 import numpy as np
 
@@ -236,6 +265,21 @@ Lift vs Portfolio Benchmark =
 AVERAGE('{safe_table}'[{num_c}]) - CALCULATE(AVERAGE('{safe_table}'[{num_c}]), ALL('{safe_table}'))
 """
 
+        tableau_script = f"""// Tableau Calculated Fields for BCG / Decision Portfolio ('{safe_table}')
+// Phase Focus: {phase_focus} | Ask: {ask_clean}
+
+// [Segment Volume]
+{{ FIXED [{cat_c}] : COUNT([Number of Records]) }}
+
+// [Segment Avg {num_c}]
+{{ FIXED [{cat_c}] : AVG([{num_c}]) }}
+
+// [Lift vs Portfolio Avg]
+AVG([{num_c}]) - {{ FIXED : AVG([{num_c}]) }}
+
+// View Setup: Scatter/quadrant of [Segment Volume] (Columns) vs [Segment Avg {num_c}] (Rows) colored by [{cat_c}].
+"""
+
         sql_script = f"""-- MAREC Insights — Management Consulting Portfolio & Decision SQL
 -- Phase Focus: {phase_focus} | Ask: {ask_clean}
 SELECT
@@ -253,6 +297,7 @@ ORDER BY total_metric DESC;
         "Python": python_script,
         "R": r_script,
         "Power BI (DAX)": dax_script,
+        "Tableau": tableau_script,
         "SQL": sql_script,
     }
 
@@ -269,7 +314,7 @@ def build_chat_guidance_with_code(
     num_col: Optional[str],
     cat_col: Optional[str],
 ) -> str:
-    """Combine MAREC 5-phase methodology, privacy governance, and runnable scripts."""
+    """Combine MAREC 5-phase methodology, privacy governance, and runnable Python/R/Power BI/Tableau/SQL scripts."""
     is_fake = dataset_label.startswith("Sanitized")
     privacy_note = (
         "Privacy Guardrail: **Sanitized Fake Data** active (safe for AI prompts & external sharing; human approval required before production decisions)."
@@ -296,5 +341,6 @@ def build_chat_guidance_with_code(
         f"### Recommended SQL\n```sql\n{scripts['SQL']}\n```\n\n"
         f"### Recommended Python\n```python\n{scripts['Python']}\n```\n\n"
         f"### Recommended R\n```r\n{scripts['R']}\n```\n\n"
-        f"### Recommended Power BI (DAX)\n```dax\n{scripts['Power BI (DAX)']}\n```"
+        f"### Recommended Power BI (DAX)\n```dax\n{scripts['Power BI (DAX)']}\n```\n\n"
+        f"### Recommended Tableau\n```text\n{scripts['Tableau']}\n```"
     )

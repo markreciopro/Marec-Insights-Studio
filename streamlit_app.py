@@ -17,7 +17,7 @@ from src.etl_privacy_engine import (
     clean_and_score_table,
     load_sources_from_upload,
 )
-from src.marec_methodology import ENGAGEMENT_PHASES, build_five_phase_execution_pack
+from src.marec_methodology import ENGAGEMENT_PHASES, build_five_phase_execution_pack, build_phase_tooling_table
 
 st.set_page_config(
     page_title="MAREC Insights — Enterprise ETL, PDF & Decision Intelligence Studio",
@@ -329,6 +329,7 @@ with tab_phases:
         key=f"dl_5p_{sig}",
     )
     for p in ENGAGEMENT_PHASES:
+        t = p["tools"]
         st.markdown(
             f"""
             <div class="phase-card">
@@ -336,10 +337,16 @@ with tab_phases:
                 <div class="track-line"><span class="track-label">HR Analytics</span>{p['hr_analytics']}</div>
                 <div class="track-line"><span class="track-label">People Analytics</span>{p['people_analytics']}</div>
                 <div class="track-line"><span class="track-label">Consulting</span>{p['consulting']}</div>
+                <div class="track-line"><span class="track-label">Python</span>{t['Python']}</div>
+                <div class="track-line"><span class="track-label">R Programming</span>{t['R']}</div>
+                <div class="track-line"><span class="track-label">Power BI</span>{t['Power BI']}</div>
+                <div class="track-line"><span class="track-label">Tableau</span>{t['Tableau']}</div>
             </div>
             """,
             unsafe_allow_html=True,
         )
+    st.markdown("### 5-Phase Data Science & BI Tooling Matrix (Python, R, Power BI & Tableau)")
+    st.dataframe(exec_pack["tooling_df"], use_container_width=True, hide_index=True)
 
 with tab_p12:
     st.markdown("### Phase 1: Frame the Decision")
