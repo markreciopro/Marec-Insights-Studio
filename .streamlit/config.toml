@@ -4,3 +4,6 @@ primaryColor = "#22D3EE"
 backgroundColor = "#081226"
 secondaryBackgroundColor = "#0F1E3D"
 textColor = "#F8FAFC"
+
+[browser]
+gatherUsageStats = false

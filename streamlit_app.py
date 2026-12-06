@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import re
 from dataclasses import dataclass, field
+from functools import lru_cache
+from pathlib import Path
 from typing import Dict, List, Optional, Tuple
+from urllib.request import Request, urlopen
 
 import numpy as np
 import pandas as pd
@@ -16,93 +20,160 @@ try:
 except Exception:
     PdfReader = None
 
+try:
+    from PIL import Image
+except Exception:
+    Image = None
+
+
+# ---------------------------------------------------------------------------
+# Brand assets
+# ---------------------------------------------------------------------------
+APP_DIR = Path(__file__).resolve().parent
+LOGO_PATH = APP_DIR / "assets" / "marec_parrot_logo.png"
+LOGO_URL = (
+    "https://raw.githubusercontent.com/markreciopro/marec_insights/main/"
+    "da6f48_ac636927f1fd4856b1f0515eaa8435e5~mv2.png"
+)
+SITE_URL = "https://marec.site"
+LINKEDIN_URL = "https://www.linkedin.com/in/marecio/"
+GUIDE_URL = "https://raw.githubusercontent.com/markreciopro/marec_insights/main/docs/app.pdf"
+
+
+@lru_cache(maxsize=1)
+def _logo_bytes() -> Optional[bytes]:
+    if LOGO_PATH.exists():
+        try:
+            return LOGO_PATH.read_bytes()
+        except OSError:
+            pass
+    try:
+        req = Request(LOGO_URL, headers={"User-Agent": "Mozilla/5.0"})
+        with urlopen(req, timeout=6) as resp:
+            return resp.read()
+    except Exception:
+        return None
+
+
+@lru_cache(maxsize=8)
+def _logo_resized(max_px: int) -> Optional[bytes]:
+    raw = _logo_bytes()
+    if raw is None or Image is None:
+        return raw
+    try:
+        img = Image.open(io.BytesIO(raw)).convert("RGBA")
+        img.thumbnail((max_px, max_px))
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        return buf.getvalue()
+    except Exception:
+        return raw
+
+
+def logo_data_uri(max_px: int = 240) -> str:
+    data = _logo_resized(max_px)
+    if not data:
+        return ""
+    return "data:image/png;base64," + base64.b64encode(data).decode("ascii")
+
+
+def logo_image(max_px: int = 256):
+    data = _logo_resized(max_px)
+    if data and Image is not None:
+        try:
+            return Image.open(io.BytesIO(data))
+        except Exception:
+            return None
+    return None
+
 
 st.set_page_config(
-    page_title="MAREC Insights — Enterprise ETL, PDF & Decision Studio",
-    page_icon="🛡️",
+    page_title="MAREC Insights Studio — People Analytics, AI Validation & Decision Studio",
+    page_icon=logo_image(64) or "🦜",
     layout="wide",
 )
 
+try:
+    _sidebar_logo = logo_image(256)
+    if _sidebar_logo is not None:
+        st.logo(_sidebar_logo)
+except Exception:
+    pass
+
+
+def html_block(text: str) -> str:
+    """Strip leading whitespace so Markdown never treats indented HTML as code."""
+    return re.sub(r"^\s+", "", text, flags=re.M)
+
+
 st.markdown(
-    """
-    <style>
-    .marec-banner {
-        background: linear-gradient(135deg, #09152E 0%, #0F2347 100%);
-        border: 1px solid #1E3A6E;
-        border-radius: 12px;
-        padding: 1.1rem 1.4rem;
-        margin-bottom: 1rem;
-    }
-    .marec-kicker {
-        color: #22D3EE;
-        font-family: monospace;
-        font-size: 0.85rem;
-        font-weight: 700;
-        letter-spacing: 0.04em;
-        margin-bottom: 0.35rem;
-    }
-    .marec-sub {
-        color: #E2E8F0;
-        font-size: 0.98rem;
-        line-height: 1.5;
-        margin: 0;
-    }
-    .phase-card {
-        background-color: #0D1B38;
-        border: 1px solid #1E3A6E;
-        border-radius: 10px;
-        padding: 0.85rem 1rem;
-        margin-bottom: 0.65rem;
-    }
-    .phase-title {
-        color: #F8FAFC;
-        font-weight: 700;
-        font-size: 1.02rem;
-        margin-bottom: 0.45rem;
-    }
-    .phase-badge {
-        display: inline-block;
-        background-color: #22D3EE;
-        color: #061021;
-        font-weight: 800;
-        border-radius: 999px;
-        padding: 0.08rem 0.55rem;
-        margin-right: 0.45rem;
-        font-size: 0.85rem;
-    }
-    .track-line {
-        border-left: 3px solid #22D3EE;
-        padding-left: 0.65rem;
-        margin: 0.25rem 0;
-        color: #CBD5E1;
-        font-size: 0.88rem;
-    }
-    .track-label {
-        color: #F8FAFC;
-        font-weight: 700;
-        font-family: monospace;
-        display: inline-block;
-        min-width: 145px;
-    }
-    .track-tools {
-        color: #67E8F9;
-        font-size: 0.84rem;
-        margin-top: 0.35rem;
-        font-weight: 600;
-    }
-    .marec-footer {
-        color: #94A3B8;
-        font-size: 0.85rem;
-        margin-top: 1.5rem;
-        padding-top: 0.75rem;
-        border-top: 1px solid #1E3A6E;
-    }
-    </style>
-    """,
+    html_block(
+        """
+<style>
+.marec-hero {
+    display: flex; align-items: center; gap: 1.4rem;
+    background: linear-gradient(135deg, #09152E 0%, #0F2347 100%);
+    border: 1px solid #1E3A6E; border-radius: 14px;
+    padding: 1.2rem 1.6rem; margin-bottom: 1rem;
+}
+.hero-logo { width: 118px; height: 118px; border-radius: 50%; flex-shrink: 0;
+    box-shadow: 0 0 28px rgba(34, 211, 238, 0.25); }
+.marec-kicker { color: #22D3EE; font-family: monospace; font-size: 0.85rem;
+    font-weight: 700; letter-spacing: 0.04em; margin-bottom: 0.3rem; }
+.marec-title { color: #F8FAFC; font-size: 1.75rem; font-weight: 800; line-height: 1.2; margin: 0 0 0.4rem 0; }
+.marec-sub { color: #E2E8F0; font-size: 0.97rem; line-height: 1.5; margin: 0 0 0.6rem 0; }
+.chip { display: inline-block; background: #0D1B38; border: 1px solid #1E3A6E; color: #67E8F9;
+    border-radius: 999px; padding: 0.15rem 0.7rem; margin: 0 0.4rem 0.3rem 0; font-size: 0.8rem; font-weight: 600; }
+.phase-card { background-color: #0D1B38; border: 1px solid #1E3A6E; border-radius: 10px;
+    padding: 0.85rem 1rem; margin-bottom: 0.65rem; }
+.phase-title { color: #F8FAFC; font-weight: 700; font-size: 1.02rem; margin-bottom: 0.45rem; }
+.phase-badge { display: inline-block; background-color: #22D3EE; color: #061021; font-weight: 800;
+    border-radius: 999px; padding: 0.08rem 0.55rem; margin-right: 0.45rem; font-size: 0.85rem; }
+.track-line { border-left: 3px solid #22D3EE; padding-left: 0.65rem; margin: 0.25rem 0;
+    color: #CBD5E1; font-size: 0.88rem; }
+.track-label { color: #F8FAFC; font-weight: 700; font-family: monospace; display: inline-block; min-width: 145px; }
+.track-tools { color: #67E8F9; font-size: 0.84rem; margin-top: 0.35rem; font-weight: 600; }
+.offer-card { background-color: #0D1B38; border: 1px solid #1E3A6E; border-radius: 10px;
+    padding: 0.8rem 1rem; margin-bottom: 0.6rem; }
+.offer-tag { color: #22D3EE; font-family: monospace; font-size: 0.78rem; font-weight: 700; }
+.offer-name { color: #F8FAFC; font-weight: 700; font-size: 0.98rem; margin: 0.15rem 0; }
+.offer-desc { color: #CBD5E1; font-size: 0.84rem; line-height: 1.4; }
+.marec-footer { color: #94A3B8; font-size: 0.85rem; margin-top: 1.5rem; padding-top: 0.75rem;
+    border-top: 1px solid #1E3A6E; }
+</style>
+"""
+    ),
     unsafe_allow_html=True,
 )
 
 
+# ---------------------------------------------------------------------------
+# Streamlit version-safe helpers (width API changed across releases)
+# ---------------------------------------------------------------------------
+def show_df(df: pd.DataFrame) -> None:
+    try:
+        st.dataframe(df, width="stretch", hide_index=True)
+    except Exception:
+        st.dataframe(df, use_container_width=True, hide_index=True)
+
+
+def show_plot(fig, key: Optional[str] = None) -> None:
+    try:
+        st.plotly_chart(fig, width="stretch", key=key)
+    except Exception:
+        st.plotly_chart(fig, use_container_width=True, key=key)
+
+
+def dl_button(label: str, data, file_name: str, mime: str, key: str) -> None:
+    try:
+        st.download_button(label, data=data, file_name=file_name, mime=mime, key=key, width="stretch")
+    except Exception:
+        st.download_button(label, data=data, file_name=file_name, mime=mime, key=key, use_container_width=True)
+
+
+# ---------------------------------------------------------------------------
+# Content mirrored from marec.site
+# ---------------------------------------------------------------------------
 ENGAGEMENT_PHASES: List[Dict[str, str]] = [
     {
         "phase_num": "1",
@@ -146,6 +217,89 @@ ENGAGEMENT_PHASES: List[Dict[str, str]] = [
     },
 ]
 
+ANALYTICS_LADDER: List[Dict[str, str]] = [
+    {"Step": "1 · Look back", "Type": "Descriptive", "Question": "What happened?",
+     "MAREC delivers": "KPI dashboards for turnover, overtime, absence and labor cost; clean, reconciled payroll, scheduling and HRIS data (SQL, Excel, Power BI, Tableau)."},
+    {"Step": "2 · Find the cause", "Type": "Diagnostic", "Question": "Why did it happen?",
+     "MAREC delivers": "Driver and root-cause analysis; segmentation by department, shift, tenure and property; hypothesis tests and fairness checks."},
+    {"Step": "3 · Look ahead", "Type": "Predictive", "Question": "What is likely to happen?",
+     "MAREC delivers": "Labor demand and staffing forecasts; attrition and absence risk models tested on data the model has not seen (Python, R)."},
+    {"Step": "4 · Act", "Type": "Prescriptive", "Question": "What should we do about it?",
+     "MAREC delivers": "Scenario and what-if modeling; schedule and resource optimization; ranked actions with cost, impact and owners."},
+]
+
+OFFERS: List[Dict[str, object]] = [
+    {
+        "tag": "Offer 1 · Signature",
+        "name": "Independent AI & Workforce Tool Validation",
+        "desc": "Tests an automated scheduling, forecasting or HR AI tool on your own data and rules, then returns a go, fix or hold verdict with a monitoring plan.",
+        "steps": [
+            "20-minute call: which tool, and which decision it supports",
+            "Data & readiness audit: historical actuals, rules and access",
+            "Validation report: backtest, rule check, fairness review, go / fix / hold verdict and monitoring plan",
+        ],
+        "deliverable": "Validation report with a go, fix or hold verdict and a monitoring plan",
+        "success": "A documented decision on whether to trust the tool, with named reviewer and re-check cadence",
+    },
+    {
+        "tag": "Offer 2",
+        "name": "30-Day People Analytics & Strategy Diagnostic",
+        "desc": "Measures where the workforce stands, tests the questions leadership is asking and leaves a ranked action plan (covers engagement phases 1–4).",
+        "steps": [
+            "20-minute alignment call",
+            "Data & AI readiness audit",
+            "30-day analysis and action plan built on your own data",
+        ],
+        "deliverable": "Ranked action plan with cost, impact and owners, plus KPI dashboard",
+        "success": "Leadership approves a prioritized plan with owners and success measures",
+    },
+    {
+        "tag": "Offer 3",
+        "name": "Quarterly Workforce & Strategy Review",
+        "desc": "Refreshed dashboards, a re-check of AI tool accuracy, new questions tested and a leadership readout.",
+        "steps": [
+            "Refresh data and dashboards",
+            "Re-check AI tool accuracy and drift",
+            "Test new questions and present a leadership readout",
+        ],
+        "deliverable": "Quarterly readout, refreshed dashboards and drift re-check",
+        "success": "KPI movement reviewed against the baseline, with actions assigned",
+    },
+]
+
+SAFEGUARDS: List[Tuple[str, str]] = [
+    ("Protect data", "Remove personal identifiers locally."),
+    ("Keep a person in charge", "A named reviewer approves outputs that affect people."),
+    ("Verify outputs", "Check figures, sources and logic."),
+    ("Test for bias", "Compare outcomes across groups."),
+    ("Keep an audit trail", "Record versions, approvals and changes."),
+    ("Monitor for drift", "Re-check accuracy, with a rollback plan."),
+]
+
+VENDOR_QUESTIONS: List[str] = [
+    "Was it tested on data like mine?",
+    "Can it follow our rules?",
+    "Can outcomes be audited for fairness?",
+    "Who approves before an output is used?",
+    "How is accuracy monitored after go-live?",
+    "Where does our data go?",
+]
+
+ORG_TYPES: List[str] = [
+    "Multi-property operator or management company",
+    "Hospitality, resort or event operator",
+    "Event, banquet & convention operator",
+    "Unionized Las Vegas property",
+    "Staffing or consulting firm",
+    "Employer adopting AI in HR",
+    "Independent or island resort",
+    "Other",
+]
+
+DATA_SOURCES: List[str] = [
+    "HRIS", "Payroll", "Timekeeping", "Schedules / scheduling tool export",
+    "Property management / revenue data", "Banquet event orders", "Other",
+]
 
 PII_PATTERNS: Dict[str, re.Pattern[str]] = {
     "email": re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$"),
@@ -154,23 +308,12 @@ PII_PATTERNS: Dict[str, re.Pattern[str]] = {
 }
 
 PII_HINTS: Tuple[str, ...] = (
-    "name",
-    "full_name",
-    "first_name",
-    "last_name",
-    "employee_name",
-    "guest_name",
-    "email",
-    "mail",
-    "phone",
-    "mobile",
-    "ssn",
-    "address",
-    "employee_id",
-    "emp_id",
-    "customer_id",
-    "guest_id",
+    "name", "full_name", "first_name", "last_name", "employee_name", "guest_name",
+    "email", "mail", "phone", "mobile", "ssn", "address",
+    "employee_id", "emp_id", "customer_id", "guest_id",
 )
+
+DERIVED_SUFFIXES: Tuple[str, ...] = ("_char_len", "_has_alert")
 
 
 @dataclass
@@ -182,6 +325,9 @@ class HealthScorecard:
     pii_column_names: List[str] = field(default_factory=list)
 
 
+# ---------------------------------------------------------------------------
+# Built-in sample data
+# ---------------------------------------------------------------------------
 def _sample_revenue_management() -> pd.DataFrame:
     rng = np.random.default_rng(2026)
     dates = pd.date_range("2026-01-01", periods=60, freq="D").strftime("%Y-%m-%d")
@@ -219,14 +365,49 @@ def _sample_workforce_labor() -> pd.DataFrame:
     )
 
 
+def _sample_tool_backtest() -> pd.DataFrame:
+    """Synthetic scheduling-tool backtest: the tool under-forecasts Banquets labor."""
+    rng = np.random.default_rng(7)
+    dates = pd.date_range("2026-03-01", periods=60, freq="D")
+    depts = {
+        "Banquets": (320.0, -0.14),
+        "Housekeeping": (410.0, 0.02),
+        "Front Desk": (150.0, 0.01),
+        "Culinary": (260.0, -0.03),
+    }
+    rows = []
+    for d in dates:
+        weekend = 1.25 if d.weekday() >= 4 else 1.0
+        for dept, (base, bias) in depts.items():
+            actual = base * weekend * rng.normal(1.0, 0.07)
+            forecast = actual * (1.0 + bias) * rng.normal(1.0, 0.06)
+            scheduled = forecast
+            overtime = max(0.0, actual - scheduled)
+            rows.append(
+                {
+                    "date": d.strftime("%Y-%m-%d"),
+                    "department": dept,
+                    "actual_labor_hours": round(actual, 1),
+                    "tool_forecast_hours": round(forecast, 1),
+                    "scheduled_hours": round(scheduled, 1),
+                    "overtime_hours": round(overtime, 1),
+                }
+            )
+    return pd.DataFrame(rows)
+
+
 def load_sources_from_upload(uploaded_files: Optional[List[object]]) -> Tuple[Dict[str, pd.DataFrame], str]:
     sources: Dict[str, pd.DataFrame] = {}
     status_messages: List[str] = []
 
     if not uploaded_files:
+        sources["AI_Tool_Backtest"] = _sample_tool_backtest()
         sources["Revenue_Management"] = _sample_revenue_management()
         sources["Workforce_Labor"] = _sample_workforce_labor()
-        return sources, "Loaded built-in multi-tab sample workbook: 2 tabs ready (Revenue_Management, Workforce_Labor)."
+        return sources, (
+            "Loaded built-in synthetic sample workbook: 3 tabs ready "
+            "(AI_Tool_Backtest, Revenue_Management, Workforce_Labor). Upload your own export to replace it."
+        )
 
     for f in uploaded_files:
         fname = str(getattr(f, "name", "uploaded_file"))
@@ -241,12 +422,12 @@ def load_sources_from_upload(uploaded_files: Optional[List[object]]) -> Tuple[Di
                     base_prefix = re.sub(r"[^A-Za-z0-9_]+", "_", fname.rsplit(".", 1)[0]).strip("_")
                     clean_key = f"{base_prefix}_{clean_key}"
                 sources[clean_key] = sheet_df
-            status_messages.append(f"Successfully loaded Excel workbook '{fname}': {len(excel_dict)} individual tab(s) detected.")
+            status_messages.append(f"Loaded Excel workbook '{fname}': {len(excel_dict)} tab(s) detected.")
 
         elif lower.endswith(".csv"):
             key = re.sub(r"[^A-Za-z0-9_]+", "_", fname.rsplit(".", 1)[0]).strip("_") or "CSV_Source"
             sources[key] = pd.read_csv(io.BytesIO(data_bytes))
-            status_messages.append(f"Successfully loaded CSV '{fname}'.")
+            status_messages.append(f"Loaded CSV '{fname}'.")
 
         elif lower.endswith(".pdf"):
             key = re.sub(r"[^A-Za-z0-9_]+", "_", fname.rsplit(".", 1)[0]).strip("_") or "PDF_Source"
@@ -262,7 +443,7 @@ def load_sources_from_upload(uploaded_files: Optional[List[object]]) -> Tuple[Di
                 if not lines:
                     lines = [f"PDF parsed ({len(reader.pages)} pages), no selectable text layers found."]
             else:
-                lines = ["pypdf not installed in environment; add pypdf to requirements.txt for full PDF text extraction."]
+                lines = ["pypdf not installed; add pypdf to requirements.txt for PDF text extraction."]
 
             rows = []
             for i, line in enumerate(lines[:500], start=1):
@@ -275,11 +456,17 @@ def load_sources_from_upload(uploaded_files: Optional[List[object]]) -> Tuple[Di
                         first_num = None
                 rows.append({"line_no": i, "extracted_text": line, "extracted_value": first_num})
             sources[key] = pd.DataFrame(rows)
-            status_messages.append(f"Successfully parsed PDF '{fname}' into {len(rows)} structured text row(s).")
+            status_messages.append(f"Parsed PDF '{fname}' into {len(rows)} structured text row(s).")
 
+    if not sources:
+        sources["AI_Tool_Backtest"] = _sample_tool_backtest()
+        status_messages.append("No readable tabs found; loaded the built-in sample instead.")
     return sources, " | ".join(status_messages)
 
 
+# ---------------------------------------------------------------------------
+# ETL, PII detection and privacy-safe synthetic twin
+# ---------------------------------------------------------------------------
 def parse_unstructured_columns(df: pd.DataFrame) -> pd.DataFrame:
     out = df.copy()
     for col in list(out.select_dtypes(include=["object", "string"]).columns):
@@ -303,6 +490,8 @@ def detect_pii_columns(df: pd.DataFrame) -> List[str]:
     flagged: List[str] = []
     for col in df.columns:
         c_low = str(col).strip().lower()
+        if c_low.endswith(DERIVED_SUFFIXES):
+            continue
         if any(h in c_low for h in PII_HINTS):
             flagged.append(col)
             continue
@@ -369,6 +558,8 @@ def build_sanitized_fake_data(
 
     if noise_frac > 0:
         for col in sanitized.select_dtypes(include=["number"]).columns:
+            if str(col).endswith(DERIVED_SUFFIXES):
+                continue
             s_clean = sanitized[col].dropna()
             col_std = float(s_clean.std(ddof=1)) if s_clean.shape[0] > 1 else 0.0
             col_mean = float(s_clean.mean()) if not s_clean.empty else 1.0
@@ -379,11 +570,33 @@ def build_sanitized_fake_data(
                 lap_noise = rng.laplace(loc=0.0, scale=scale, size=cnt)
                 vals = sanitized.loc[mask, col].astype(float) + lap_noise
                 if pd.api.types.is_integer_dtype(cleaned_df[col]):
-                    sanitized.loc[mask, col] = np.rint(vals).astype(int)
+                    sanitized[col] = sanitized[col].astype(float)
+                    sanitized.loc[mask, col] = np.rint(vals)
                 else:
                     sanitized.loc[mask, col] = np.round(vals, 2)
 
     return sanitized
+
+
+def segment_candidates(df: pd.DataFrame, pii_cols: List[str]) -> List[str]:
+    out: List[str] = []
+    for c in df.columns:
+        if c in pii_cols or str(c).endswith(DERIVED_SUFFIXES):
+            continue
+        if pd.api.types.is_numeric_dtype(df[c]) or pd.api.types.is_bool_dtype(df[c]):
+            continue
+        s = df[c].dropna().astype(str)
+        if s.empty:
+            continue
+        nun = int(s.nunique())
+        if nun < 2 or nun > 30:
+            continue
+        if len(s) > 10 and nun > 0.6 * len(s):
+            continue
+        if float(s.str.len().mean()) > 30:
+            continue
+        out.append(c)
+    return out
 
 
 def _df_to_md(df: pd.DataFrame) -> str:
@@ -399,6 +612,175 @@ def _df_to_md(df: pd.DataFrame) -> str:
     return "\n".join([header, sep] + body_lines)
 
 
+def _csv_bytes(df: pd.DataFrame) -> bytes:
+    buf = io.StringIO()
+    df.to_csv(buf, index=False)
+    return buf.getvalue().encode("utf-8")
+
+
+def _guess(cols: List[str], keys: Tuple[str, ...], default: str = "(none)") -> str:
+    for k in keys:
+        for c in cols:
+            if k in str(c).lower():
+                return c
+    return default
+
+
+# ---------------------------------------------------------------------------
+# Offer 1: independent AI & workforce tool validation engine
+# ---------------------------------------------------------------------------
+@dataclass
+class ValidationResult:
+    n_rows: int
+    mae: float
+    wape: float
+    mape: float
+    bias_pct: float
+    fairness_ratio: Optional[float]
+    worst_group: str
+    best_group: str
+    rule_violation_pct: Optional[float]
+    checks: List[Dict[str, str]]
+    verdict: str
+    group_df: pd.DataFrame
+
+
+def run_tool_validation(
+    df: pd.DataFrame,
+    actual_col: str,
+    pred_col: str,
+    group_col: Optional[str],
+    sched_col: Optional[str],
+    ot_col: Optional[str],
+    wape_max: float,
+    bias_max: float,
+    fairness_max: float,
+    rule_cap_pct: float,
+    rule_max_pct: float,
+) -> Optional[ValidationResult]:
+    cols = [actual_col, pred_col] + [c for c in (group_col, sched_col, ot_col) if c]
+    data = df[list(dict.fromkeys(cols))].copy()
+    data[actual_col] = pd.to_numeric(data[actual_col], errors="coerce")
+    data[pred_col] = pd.to_numeric(data[pred_col], errors="coerce")
+    data = data.dropna(subset=[actual_col, pred_col])
+    if data.empty:
+        return None
+
+    actual = data[actual_col].astype(float)
+    pred = data[pred_col].astype(float)
+    err = pred - actual
+    abs_err = err.abs()
+    actual_total = float(actual.abs().sum())
+
+    mae = round(float(abs_err.mean()), 2)
+    wape = round(float(abs_err.sum()) / actual_total * 100.0, 2) if actual_total > 0 else float("nan")
+    nonzero = actual != 0
+    mape = round(float((abs_err[nonzero] / actual[nonzero].abs()).mean() * 100.0), 2) if nonzero.any() else float("nan")
+    bias_pct = round(float(err.sum()) / float(actual.sum()) * 100.0, 2) if float(actual.sum()) != 0 else float("nan")
+
+    group_df = pd.DataFrame()
+    fairness_ratio: Optional[float] = None
+    worst_group, best_group = "N/A", "N/A"
+    if group_col:
+        tmp = pd.DataFrame(
+            {"grp": data[group_col].astype(str), "actual": actual, "err": err, "abs_err": abs_err}
+        )
+        grp = tmp.groupby("grp").agg(
+            Rows=("actual", "size"),
+            Actual=("actual", "sum"),
+            AbsErr=("abs_err", "sum"),
+            Err=("err", "sum"),
+        )
+        grp = grp[grp["Actual"] != 0]
+        if not grp.empty:
+            grp["WAPE %"] = (grp["AbsErr"] / grp["Actual"].abs() * 100.0).round(2)
+            grp["Bias %"] = (grp["Err"] / grp["Actual"] * 100.0).round(2)
+            group_df = grp[["Rows", "WAPE %", "Bias %"]].reset_index().rename(columns={"grp": str(group_col)})
+            if len(group_df) >= 2:
+                hi = group_df.loc[group_df["WAPE %"].idxmax()]
+                lo = group_df.loc[group_df["WAPE %"].idxmin()]
+                worst_group, best_group = str(hi[str(group_col)]), str(lo[str(group_col)])
+                fairness_ratio = round(float(hi["WAPE %"]) / max(float(lo["WAPE %"]), 0.01), 2)
+
+    rule_violation_pct: Optional[float] = None
+    if sched_col and ot_col:
+        sched = pd.to_numeric(data[sched_col], errors="coerce")
+        ot = pd.to_numeric(data[ot_col], errors="coerce")
+        share = (ot / sched.where(sched > 0)) * 100.0
+        valid = share.dropna()
+        if not valid.empty:
+            rule_violation_pct = round(float((valid > rule_cap_pct).mean() * 100.0), 1)
+
+    checks: List[Dict[str, str]] = []
+
+    def add(name: str, ok: Optional[bool], detail: str) -> None:
+        status = "Not tested" if ok is None else ("Pass" if ok else "Fail")
+        checks.append({"Check": name, "Result": status, "Detail": detail})
+
+    add("Backtest accuracy (WAPE)", None if np.isnan(wape) else wape <= wape_max,
+        f"WAPE {wape}% vs limit {wape_max:.0f}%")
+    add("Systematic bias", None if np.isnan(bias_pct) else abs(bias_pct) <= bias_max,
+        f"Bias {bias_pct:+.1f}% (negative = under-forecast) vs ±{bias_max:.0f}%")
+    add("Fairness across groups", None if fairness_ratio is None else fairness_ratio <= fairness_max,
+        "Select a group column" if fairness_ratio is None
+        else f"Worst/best group error ratio {fairness_ratio}x ({worst_group} vs {best_group}) vs limit {fairness_max}x")
+    add("Work-rule / overtime check", None if rule_violation_pct is None else rule_violation_pct <= rule_max_pct,
+        "Select scheduled and overtime columns" if rule_violation_pct is None
+        else f"{rule_violation_pct}% of rows exceed {rule_cap_pct:.0f}% overtime vs limit {rule_max_pct:.0f}%")
+
+    fails = sum(1 for c in checks if c["Result"] == "Fail")
+    if fails == 0:
+        verdict = "GO"
+    elif fails <= 2 and (np.isnan(wape) or wape <= 2 * wape_max):
+        verdict = "FIX"
+    else:
+        verdict = "HOLD"
+
+    return ValidationResult(
+        n_rows=int(len(data)), mae=mae, wape=wape, mape=mape, bias_pct=bias_pct,
+        fairness_ratio=fairness_ratio, worst_group=worst_group, best_group=best_group,
+        rule_violation_pct=rule_violation_pct, checks=checks, verdict=verdict, group_df=group_df,
+    )
+
+
+def build_validation_report(res: ValidationResult, tool_name: str, table_name: str, reviewer: str, lens: str) -> str:
+    checks_df = pd.DataFrame(res.checks)
+    verdict_text = {
+        "GO": "Output met every tested threshold. Proceed with the monitoring plan below.",
+        "FIX": "One or two checks failed. Fix the flagged issues, then re-run before relying on the tool.",
+        "HOLD": "Multiple checks failed or accuracy is far outside tolerance. Do not rely on the tool yet.",
+    }[res.verdict]
+    untested = [c["Check"] for c in res.checks if c["Result"] == "Not tested"]
+    lines = [
+        f"# Independent AI & Workforce Tool Validation: {tool_name}",
+        f"- **Dataset**: `{table_name}` ({lens}), {res.n_rows} rows",
+        f"- **Named reviewer (human approval)**: {reviewer}",
+        f"- **Verdict**: **{res.verdict}**. {verdict_text}",
+        "",
+        "## Headline metrics",
+        f"- WAPE: {res.wape}% | MAPE: {res.mape}% | MAE: {res.mae} | Bias: {res.bias_pct:+.2f}%",
+        "",
+        "## Checks",
+        _df_to_md(checks_df),
+        "",
+        "## Group-level error (fairness review)",
+        _df_to_md(res.group_df) if not res.group_df.empty else "_No group column selected._",
+        "",
+        "## Monitoring plan",
+        "- Re-run this backtest on each new schedule cycle and compare against this baseline.",
+        "- Re-check bias and group error ratio monthly; escalate if any check flips to Fail.",
+        "- Keep a rollback plan: revert to the prior scheduling method if drift exceeds tolerance.",
+        "- Record version, approver and date for every tool output used in a people decision.",
+    ]
+    if untested:
+        lines += ["", f"_Not tested in this run: {', '.join(untested)}. Treat the verdict as provisional._"]
+    lines += ["", "_General guidance, not legal advice. Employment, privacy and labor rules vary; have counsel review policies._"]
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# Developer artifacts and 5-phase diagnostic pack
+# ---------------------------------------------------------------------------
 def generate_dev_artifacts(
     table_name: str,
     sql_prefix: str,
@@ -664,12 +1046,9 @@ def build_five_phase_execution_pack(
     }
 
 
-def _csv_bytes(df: pd.DataFrame) -> bytes:
-    buf = io.StringIO()
-    df.to_csv(buf, index=False)
-    return buf.getvalue().encode("utf-8")
-
-
+# ---------------------------------------------------------------------------
+# Sidebar
+# ---------------------------------------------------------------------------
 with st.sidebar:
     st.header("🛡️ MAREC Controls")
     noise_pct = st.slider("Differential Privacy Noise (%)", min_value=0, max_value=50, value=10, step=1)
@@ -679,36 +1058,62 @@ with st.sidebar:
     st.subheader("🔒 Privacy & Parsing Brief")
     st.markdown(f"**Current Noise Injection:** `{noise_pct}%`")
     st.caption(
-        "Applies randomized mathematical fuzzing to quantitative columns while structuring "
-        "unstructured text logs and parsing PDFs into clean tabular schemas."
+        "Clean locally, model on a synthetic twin with privacy noise, then run the real SQL, "
+        "Python or R scripts behind your firewall. Cloud AI never sees real figures."
     )
 
-    with st.expander("🧭 How a MAREC Engagement Works", expanded=False):
-        st.caption(
-            "HR analytics measures what is happening, people analytics explains why, "
-            "and management consulting turns both into a decision."
+    st.divider()
+    st.subheader("🧰 MAREC Offers")
+    for o in OFFERS:
+        st.markdown(
+            html_block(
+                f"""
+<div class="offer-card">
+<div class="offer-tag">{o['tag']}</div>
+<div class="offer-name">{o['name']}</div>
+<div class="offer-desc">{o['desc']}</div>
+</div>
+"""
+            ),
+            unsafe_allow_html=True,
         )
-        for p in ENGAGEMENT_PHASES:
-            st.markdown(f"**{p['phase_num']}. {p['title']}**")
-            st.caption(f"• HR: {p['hr_analytics']}\n• People: {p['people_analytics']}\n• Consulting: {p['consulting']}\n• Tools: {p['tools']}")
+    st.markdown(f"[🌐 marec.site]({SITE_URL}) · [💼 LinkedIn]({LINKEDIN_URL}) · [📄 Dataset & guide (PDF)]({GUIDE_URL})")
 
-st.title("MAREC Insights — Enterprise ETL, PDF & Decision Studio")
+
+# ---------------------------------------------------------------------------
+# Hero banner
+# ---------------------------------------------------------------------------
+_logo_uri = logo_data_uri(260)
+_logo_html = f'<img class="hero-logo" src="{_logo_uri}" alt="MAREC Insights parrot logo"/>' if _logo_uri else ""
 st.markdown(
-    """
-    <div class="marec-banner">
-        <div class="marec-kicker">Revenue up, labor down. This is the goal.</div>
-        <p class="marec-sub">
-            <strong>HR analytics</strong> measures what is happening, <strong>people analytics</strong> explains why,
-            and <strong>management consulting</strong> turns both into a decision. Every phase uses all three—backed by
-            automated ETL, privacy-safe synthetic data, and Python, R, Power BI, and SQL artifacts.
-        </p>
-    </div>
-    """,
+    html_block(
+        f"""
+<div class="marec-hero">
+{_logo_html}
+<div>
+<div class="marec-kicker">OPERATOR-BUILT · PEOPLE ANALYTICS · DATA SCIENCE · STRATEGY</div>
+<div class="marec-title">MAREC Insights Studio</div>
+<p class="marec-sub">
+<strong>People analytics</strong> explains what drives outcomes, <strong>data science</strong> forecasts and tests, and
+<strong>management consulting</strong> turns the answer into a plan. This studio also independently validates your AI and
+scheduling tools, for hospitality and shift-based employers in Las Vegas and remote.
+</p>
+<span class="chip">Fixed-scope engagements</span>
+<span class="chip">Your data stays behind your firewall</span>
+<span class="chip">Work directly with the founder</span>
+</div>
+</div>
+"""
+    ),
     unsafe_allow_html=True,
 )
 
+
+# ---------------------------------------------------------------------------
+# Shared data intake
+# ---------------------------------------------------------------------------
 uploaded_files = st.file_uploader(
-    "Upload Data Source (Excel .xlsx/.xls, CSV .csv, or Unstructured PDF .pdf)",
+    "Upload Data Source (Excel .xlsx/.xls, CSV .csv, or Unstructured PDF .pdf). Exports from HRIS, payroll, timekeeping, schedules or a scheduling tool work best.",
     type=["xlsx", "xls", "csv", "pdf"],
     accept_multiple_files=True,
 )
@@ -716,9 +1121,12 @@ uploaded_files = st.file_uploader(
 sources_map, load_msg = load_sources_from_upload(uploaded_files)
 st.success(load_msg)
 
-table_names = list(sources_map.keys())
-selected_table = st.selectbox("📌 Select Table / Tab / Parsed Source to Evaluate & Clean:", options=table_names)
-parse_text_cols = st.checkbox("🔍 Enable Automated Unstructured-to-Structured Parsing on Text Columns", value=True)
+sel_col, parse_col = st.columns([2, 1])
+with sel_col:
+    selected_table = st.selectbox("📌 Select Table / Tab / Parsed Source:", options=list(sources_map.keys()))
+with parse_col:
+    st.write("")
+    parse_text_cols = st.checkbox("🔍 Parse unstructured text columns", value=True)
 
 raw_table_df = sources_map[selected_table]
 cleaned_df, scorecard = clean_and_score_table(raw_table_df, parse_text=parse_text_cols)
@@ -731,191 +1139,431 @@ sanitized_df = build_sanitized_fake_data(
 
 sig = hashlib.md5(f"{selected_table}|{noise_pct}|{parse_text_cols}|{len(cleaned_df)}".encode("utf-8")).hexdigest()[:8]
 
-st.markdown(f"## 📋 1. Data Health Scorecard: `{selected_table}`")
-h1, h2, h3, h4 = st.columns(4)
-h1.metric("Completeness", f"{scorecard.completeness_pct}%")
-h2.metric("Missing Values", scorecard.missing_values)
-h3.metric("Duplicate Rows", scorecard.duplicate_rows)
-h4.metric("PII Risk Columns", scorecard.pii_risk_columns)
+numeric_cols = [c for c in cleaned_df.select_dtypes(include=["number"]).columns if not str(c).endswith(DERIVED_SUFFIXES)]
+cat_cols = segment_candidates(cleaned_df, scorecard.pii_column_names)
 
-st.markdown(f"## 2. Comparative Review: `{selected_table}` ({len(cleaned_df)} rows, {len(cleaned_df.columns)} cols)")
-comp_l, comp_r = st.columns(2)
-with comp_l:
-    st.markdown("### 🧹 Cleaned & Structured Real Data")
-    st.download_button(
-        f"Download Cleaned Real CSV ({selected_table})",
-        data=_csv_bytes(cleaned_df),
-        file_name=f"{selected_table}_cleaned_real.csv",
-        mime="text/csv",
-        use_container_width=True,
-        key=f"dl_real_{sig}",
-    )
-    st.dataframe(cleaned_df, use_container_width=True, hide_index=True)
-
-with comp_r:
-    st.markdown("### 🔒 Sanitized Fake Data")
-    st.download_button(
-        f"Download Sanitized Fake CSV ({noise_pct}% Noise)",
-        data=_csv_bytes(sanitized_df),
-        file_name=f"{selected_table}_sanitized_fake_{noise_pct}pct.csv",
-        mime="text/csv",
-        use_container_width=True,
-        key=f"dl_fake_{sig}",
-    )
-    st.dataframe(sanitized_df, use_container_width=True, hide_index=True)
-
-numeric_cols = list(cleaned_df.select_dtypes(include=["number"]).columns)
-cat_cols = [c for c in cleaned_df.columns if c not in numeric_cols]
-
-st.markdown(f"## 3. Visual Comparative Distributions (`{selected_table}`)")
-if numeric_cols:
-    num_choice = st.selectbox("Select Numeric Feature to Compare Distribution:", options=numeric_cols, key=f"dist_num_{sig}")
-    v_left, v_right = st.columns(2)
-
-    with v_left:
-        st.markdown(f"**Cleaned Real Data:** `{num_choice}`")
-        fig_real = px.bar(cleaned_df.reset_index(), x="index", y=num_choice, template="plotly_dark")
-        fig_real.update_layout(xaxis_title="Row Index", yaxis_title=num_choice, showlegend=False)
-        st.plotly_chart(fig_real, use_container_width=True)
-
-    with v_right:
-        st.markdown(f"**Sanitized Fake Data (Noise: {noise_pct}%):** `{num_choice}`")
-        fig_fake = px.bar(sanitized_df.reset_index(), x="index", y=num_choice, template="plotly_dark")
-        fig_fake.update_layout(xaxis_title="Row Index", yaxis_title=num_choice, showlegend=False)
-        st.plotly_chart(fig_fake, use_container_width=True)
-else:
-    st.info("No numeric columns detected in this source for bar distribution comparison.")
-
-with st.expander("🛡️ Deep Dive: Differential Privacy, Drift & Unstructured Parsing"):
-    st.write(f"- **Detected PII / Identifier Columns:** {', '.join(scorecard.pii_column_names) if scorecard.pii_column_names else 'None detected'}")
-    st.write(f"- **Laplace Noise Percentage:** {noise_pct}% applied to numeric columns in the Sanitized Fake dataset.")
-    st.write(f"- **Unstructured Text Parsing:** {'Enabled' if parse_text_cols else 'Disabled'}.")
-    st.write("- **Human-in-the-Loop Governance:** Monitor accuracy and drift, with human approval before executing operational changes.")
-
-st.markdown("## 4. Developer Integration Studio")
-dev_tab1, dev_tab2, dev_tab3, dev_tab4, dev_tab5 = st.tabs(
-    ["📄 Schema Brief", "🐍 Python", "📊 R", "🐘 PostgreSQL DDL", "📈 Power BI"]
-)
-
-artifacts = generate_dev_artifacts(
-    table_name=selected_table,
-    sql_prefix=sql_prefix,
-    noise_pct=float(noise_pct),
-    num_col=numeric_cols[0] if numeric_cols else None,
-    cat_col=cat_cols[0] if cat_cols else None,
-    columns=list(cleaned_df.columns),
-)
-
-with dev_tab1:
-    st.code(artifacts["Schema Brief"], language="text")
-with dev_tab2:
-    st.code(artifacts["Python"], language="python")
-with dev_tab3:
-    st.code(artifacts["R"], language="r")
-with dev_tab4:
-    st.code(artifacts["PostgreSQL DDL"], language="sql")
-with dev_tab5:
-    st.code(artifacts["Power BI"], language="dax")
-
-st.divider()
-st.markdown("## 5. MAREC 5-Phase Engagement Blueprint")
-
-m_col1, m_col2, m_col3 = st.columns(3)
-c_ds_choice = m_col1.selectbox("Active Dataset Lens:", ["Sanitized Fake Data", "Cleaned Real Data"], key=f"c_ds_{sig}")
-active_metric = m_col2.selectbox("Primary KPI Metric (Define Once):", options=numeric_cols if numeric_cols else [None], key=f"m_kpi_{sig}")
-active_segment = m_col3.selectbox("Workforce / Business Segment:", options=cat_cols if cat_cols else [None], key=f"m_seg_{sig}")
-
-active_ins_df = sanitized_df if c_ds_choice == "Sanitized Fake Data" else cleaned_df
-
-f_col1, f_col2 = st.columns([1, 2])
-decision_owner = f_col1.text_input("Decision Owner (Phase 1)", value="Operations & People Leadership", key=f"own_{sig}")
-hypothesis_input = f_col2.text_input(
-    "Testable Hypothesis (Phase 1)",
-    value=f"Differences in {active_metric or 'performance'} across {active_segment or 'segments'} reflect operational bottlenecks rather than random noise.",
-    key=f"hyp_{sig}",
-)
-
-r_col1, r_col2, r_col3, r_col4 = st.columns(4)
-r_reach = r_col1.number_input("Phase 4 RICE Reach", min_value=1, value=max(len(active_ins_df), 10), key=f"r_reach_{sig}")
-r_impact = r_col2.selectbox("Phase 4 RICE Impact", [0.25, 0.5, 1.0, 2.0, 3.0], index=3, key=f"r_imp_{sig}")
-r_conf = r_col3.slider("Phase 4 RICE Confidence (%)", min_value=10, max_value=100, value=80, step=5, key=f"r_conf_{sig}")
-r_eff = r_col4.number_input("Phase 4 RICE Effort (wks)", min_value=0.25, value=2.0, step=0.25, key=f"r_eff_{sig}")
-
-exec_pack = build_five_phase_execution_pack(
-    df=active_ins_df,
-    dataset_label=c_ds_choice,
-    table_name=selected_table,
-    noise_pct=float(noise_pct),
-    num_col=active_metric,
-    cat_col=active_segment,
-    decision_owner=decision_owner,
-    hypothesis_text=hypothesis_input,
-    reach=int(r_reach),
-    impact=float(r_impact),
-    confidence_pct=int(r_conf),
-    effort_weeks=float(r_eff),
-)
-
-tab_phases, tab_p12, tab_p3, tab_p45 = st.tabs(
+(tab_intake, tab_val, tab_diag, tab_safety, tab_scope, tab_dev) = st.tabs(
     [
-        "🧭 5-Phase Engagement Blueprint",
-        "1–2: Frame & Baseline (PESTEL/SWOT/5 Forces)",
-        "3: Diagnose (Hypothesis, VRIN, BCG, Blue Ocean)",
-        "4–5: Decide & Act (RICE, Fairness, Monitor)",
+        "1 · Data Intake & Privacy",
+        "2 · AI Tool Validation (Offer 1)",
+        "3 · 30-Day Diagnostic (Offer 2)",
+        "4 · AI Safety & Vendor Checklist",
+        "5 · Scope an Engagement",
+        "6 · Developer Studio",
     ]
 )
 
-with tab_phases:
-    st.download_button(
-        "Download Complete 5-Phase Diagnostic Report (.md)",
-        data=str(exec_pack["md_report"]).encode("utf-8"),
-        file_name=f"marec_5phase_diagnostic_{selected_table}.md",
-        mime="text/markdown",
-        key=f"dl_5p_{sig}",
-    )
-    st.markdown("### 5-Phase Blueprint & Tooling Matrix (Python, R Programming, Power BI, Tableau)")
-    st.dataframe(exec_pack["blueprint_df"], use_container_width=True, hide_index=True)
-    for p in ENGAGEMENT_PHASES:
-        st.markdown(
-            f"""
-            <div class="phase-card">
-                <div class="phase-title"><span class="phase-badge">{p['phase_num']}</span>{p['title']}</div>
-                <div class="track-line"><span class="track-label">HR Analytics</span>{p['hr_analytics']}</div>
-                <div class="track-line"><span class="track-label">People Analytics</span>{p['people_analytics']}</div>
-                <div class="track-line"><span class="track-label">Consulting</span>{p['consulting']}</div>
-                <div class="track-tools">Tools (Python · R Programming · Power BI · Tableau): {p['tools']}</div>
-            </div>
-            """,
-            unsafe_allow_html=True,
+
+# ---------------------------------------------------------------------------
+# Tab 1: intake & privacy
+# ---------------------------------------------------------------------------
+with tab_intake:
+    st.markdown(f"### 📋 Data Health Scorecard: `{selected_table}`")
+    h1, h2, h3, h4 = st.columns(4)
+    h1.metric("Completeness", f"{scorecard.completeness_pct}%")
+    h2.metric("Missing Values", scorecard.missing_values)
+    h3.metric("Duplicate Rows", scorecard.duplicate_rows)
+    h4.metric("PII Risk Columns", scorecard.pii_risk_columns)
+
+    st.markdown(f"### Comparative Review ({len(cleaned_df)} rows, {len(cleaned_df.columns)} cols)")
+    comp_l, comp_r = st.columns(2)
+    with comp_l:
+        st.markdown("#### 🧹 Cleaned & Structured Real Data")
+        dl_button(
+            f"Download Cleaned Real CSV ({selected_table})",
+            _csv_bytes(cleaned_df),
+            f"{selected_table}_cleaned_real.csv",
+            "text/csv",
+            f"dl_real_{sig}",
         )
+        show_df(cleaned_df)
+    with comp_r:
+        st.markdown("#### 🔒 Sanitized Fake Data (synthetic twin)")
+        dl_button(
+            f"Download Sanitized Fake CSV ({noise_pct}% Noise)",
+            _csv_bytes(sanitized_df),
+            f"{selected_table}_sanitized_fake_{noise_pct}pct.csv",
+            "text/csv",
+            f"dl_fake_{sig}",
+        )
+        show_df(sanitized_df)
 
-with tab_p12:
-    st.markdown("### Phase 1: Frame the Decision")
-    st.dataframe(exec_pack["phase_1_df"], use_container_width=True, hide_index=True)
-    st.markdown("### Phase 2: Baseline & Environment (PESTEL, SWOT & Porter's Five Forces)")
-    st.dataframe(exec_pack["phase_2_df"], use_container_width=True, hide_index=True)
-
-with tab_p3:
-    st.markdown("### Phase 3: Diagnose — Benchmarks, Hypothesis Testing, VRIN & Blue Ocean")
-    st.dataframe(exec_pack["phase_3_df"], use_container_width=True, hide_index=True)
-    st.markdown("### BCG Matrix Positioning")
-    if not exec_pack["bcg_df"].empty:
-        st.dataframe(exec_pack["bcg_df"], use_container_width=True, hide_index=True)
+    st.markdown("### Visual Comparative Distributions")
+    if numeric_cols:
+        num_choice = st.selectbox("Numeric feature to compare:", options=numeric_cols, key=f"dist_num_{sig}")
+        v_left, v_right = st.columns(2)
+        with v_left:
+            st.markdown(f"**Cleaned Real Data:** `{num_choice}`")
+            fig_real = px.bar(cleaned_df.reset_index(), x="index", y=num_choice, template="plotly_dark")
+            fig_real.update_layout(xaxis_title="Row Index", yaxis_title=num_choice, showlegend=False)
+            show_plot(fig_real, key=f"fig_real_{sig}")
+        with v_right:
+            st.markdown(f"**Sanitized Fake Data (Noise: {noise_pct}%):** `{num_choice}`")
+            fig_fake = px.bar(sanitized_df.reset_index(), x="index", y=num_choice, template="plotly_dark")
+            fig_fake.update_layout(xaxis_title="Row Index", yaxis_title=num_choice, showlegend=False)
+            show_plot(fig_fake, key=f"fig_fake_{sig}")
     else:
-        st.caption("Select both a segment and numeric KPI above to populate the BCG Matrix.")
+        st.info("No numeric columns detected in this source for distribution comparison.")
 
-with tab_p45:
-    p_m1, p_m2, p_m3 = st.columns(3)
-    p_m1.metric("Phase 4 RICE Score", exec_pack["rice_score"])
-    p_m2.metric("Leading Segment", exec_pack["top_seg"])
-    p_m3.metric("High-to-Low Spread", f"{exec_pack['spread_ratio']}x")
+    with st.expander("🛡️ How MAREC protects your data (3 steps) and what was detected"):
+        st.markdown(
+            "1. **Clean locally.** Exports are stripped of personal identifiers on local hardware.\n"
+            "2. **Model on a synthetic twin.** A safe copy with privacy noise keeps the shapes and trends, "
+            "so cloud AI never sees real figures.\n"
+            "3. **Run on real data locally.** The SQL, Python or R scripts run behind your firewall."
+        )
+        st.write(f"- **Detected PII / identifier columns:** {', '.join(scorecard.pii_column_names) if scorecard.pii_column_names else 'None detected'}")
+        st.write(f"- **Laplace noise:** {noise_pct}% applied to numeric columns in the sanitized dataset.")
+        st.write(f"- **Unstructured text parsing:** {'Enabled' if parse_text_cols else 'Disabled'}.")
+        st.write("- **Human in the loop:** monitor accuracy and drift, with human approval before operational changes.")
+        st.caption("General guidance, not legal advice. Employment, privacy and labor rules vary, so have counsel review policies.")
 
-    st.markdown("### Phase 4: Decide (Cost/Benefit, Fairness Check & RICE Plan)")
-    st.dataframe(exec_pack["phase_4_df"], use_container_width=True, hide_index=True)
-    st.markdown("### Phase 5: Act & Monitor (Scorecard, Accuracy/Drift & Human Approval)")
-    st.dataframe(exec_pack["phase_5_df"], use_container_width=True, hide_index=True)
+
+# ---------------------------------------------------------------------------
+# Tab 2: Offer 1 validation
+# ---------------------------------------------------------------------------
+with tab_val:
+    st.markdown("### Independent AI & Workforce Tool Validation")
+    st.caption(
+        "Tests a scheduling, forecasting or HR AI tool on your own actuals and work rules, then returns a "
+        "go, fix or hold verdict. MAREC sells no software, so the check is independent of any vendor."
+    )
+
+    lens = st.radio(
+        "Dataset lens",
+        ["Cleaned Real Data (run locally)", "Sanitized Fake Data (safe for cloud AI)"],
+        horizontal=True,
+        key=f"val_lens_{sig}",
+    )
+    val_df = cleaned_df if lens.startswith("Cleaned") else sanitized_df
+
+    num_opts = ["(none)"] + numeric_cols
+    grp_opts = ["(none)"] + cat_cols
+
+    m1, m2, m3 = st.columns(3)
+    actual_choice = m1.selectbox("Actuals column", num_opts, index=num_opts.index(_guess(numeric_cols, ("actual",))), key=f"v_act_{sig}")
+    pred_choice = m2.selectbox("Tool forecast / output column", num_opts, index=num_opts.index(_guess(numeric_cols, ("forecast", "pred", "tool"))), key=f"v_pred_{sig}")
+    group_choice = m3.selectbox("Group column (fairness)", grp_opts, index=grp_opts.index(_guess(cat_cols, ("department", "dept", "segment", "group", "shift"))), key=f"v_grp_{sig}")
+    m4, m5 = st.columns(2)
+    sched_choice = m4.selectbox("Scheduled hours column (optional)", num_opts, index=num_opts.index(_guess(numeric_cols, ("sched",))), key=f"v_sch_{sig}")
+    ot_choice = m5.selectbox("Overtime hours column (optional)", num_opts, index=num_opts.index(_guess(numeric_cols, ("overtime", "ot_"))), key=f"v_ot_{sig}")
+
+    with st.expander("Acceptance thresholds (set on the scoping call)", expanded=False):
+        t1, t2, t3 = st.columns(3)
+        wape_max = t1.slider("Max WAPE (%)", 1, 50, 15, key=f"t_wape_{sig}")
+        bias_max = t2.slider("Max absolute bias (%)", 1, 25, 5, key=f"t_bias_{sig}")
+        fairness_max = t3.slider("Max worst/best group error ratio (x)", 1.0, 4.0, 1.5, 0.1, key=f"t_fair_{sig}")
+        t4, t5 = st.columns(2)
+        rule_cap = t4.slider("Overtime cap (% of scheduled hours)", 1, 50, 10, key=f"t_cap_{sig}")
+        rule_max = t5.slider("Max share of rows over the cap (%)", 0, 50, 5, key=f"t_rule_{sig}")
+
+    r1, r2 = st.columns(2)
+    tool_name = r1.text_input("Tool being validated", value="Scheduling / forecasting tool", key=f"v_tool_{sig}")
+    reviewer = r2.text_input("Named reviewer (human approval)", value="To be assigned", key=f"v_rev_{sig}")
+
+    if actual_choice == "(none)" or pred_choice == "(none)" or actual_choice == pred_choice:
+        st.info("Select two different numeric columns: the actuals and the tool's forecast. The built-in AI_Tool_Backtest tab is pre-mapped.")
+    else:
+        res = run_tool_validation(
+            val_df,
+            actual_col=actual_choice,
+            pred_col=pred_choice,
+            group_col=None if group_choice == "(none)" else group_choice,
+            sched_col=None if sched_choice == "(none)" else sched_choice,
+            ot_col=None if ot_choice == "(none)" else ot_choice,
+            wape_max=float(wape_max),
+            bias_max=float(bias_max),
+            fairness_max=float(fairness_max),
+            rule_cap_pct=float(rule_cap),
+            rule_max_pct=float(rule_max),
+        )
+        if res is None:
+            st.warning("No usable numeric rows after cleaning. Check the selected columns.")
+        else:
+            msg = {
+                "GO": "Verdict: GO. Every tested threshold was met.",
+                "FIX": "Verdict: FIX. Address the failed checks, then re-run before relying on the tool.",
+                "HOLD": "Verdict: HOLD. Multiple failures or accuracy far outside tolerance.",
+            }[res.verdict]
+            if res.verdict == "GO":
+                st.success(msg)
+            elif res.verdict == "FIX":
+                st.warning(msg)
+            else:
+                st.error(msg)
+
+            k1, k2, k3, k4 = st.columns(4)
+            k1.metric("WAPE", f"{res.wape}%")
+            k2.metric("Bias", f"{res.bias_pct:+.1f}%")
+            k3.metric("Fairness ratio", f"{res.fairness_ratio}x" if res.fairness_ratio is not None else "n/a")
+            k4.metric("Rows over OT cap", f"{res.rule_violation_pct}%" if res.rule_violation_pct is not None else "n/a")
+
+            show_df(pd.DataFrame(res.checks))
+
+            if not res.group_df.empty:
+                st.markdown("#### Group-level error (fairness review)")
+                gcol = str(group_choice)
+                g_left, g_right = st.columns([1, 1])
+                with g_left:
+                    show_df(res.group_df)
+                with g_right:
+                    melt = res.group_df.melt(id_vars=gcol, value_vars=["WAPE %", "Bias %"], var_name="Metric", value_name="Value")
+                    fig_g = px.bar(melt, x=gcol, y="Value", color="Metric", barmode="group", template="plotly_dark")
+                    show_plot(fig_g, key=f"fig_val_{sig}")
+
+            report_md = build_validation_report(res, tool_name, selected_table, reviewer, lens)
+            dl_button(
+                "Download Validation Report (.md)",
+                report_md.encode("utf-8"),
+                f"marec_tool_validation_{selected_table}.md",
+                "text/markdown",
+                f"dl_val_{sig}",
+            )
+            st.caption(
+                "Method: backtest compares the tool's forecast with historical actuals; the rule check compares overtime "
+                "with scheduled hours; the fairness review compares error across groups. Verdict: no failures = GO; "
+                "one or two failures with WAPE within 2x of the limit = FIX; otherwise HOLD. A person approves before any output is used."
+            )
+
+
+# ---------------------------------------------------------------------------
+# Tab 3: Offer 2 diagnostic
+# ---------------------------------------------------------------------------
+with tab_diag:
+    st.markdown("### 30-Day People Analytics & Strategy Diagnostic")
+    st.caption("HR analytics measures what is happening, people analytics explains why, and management consulting turns both into a decision. The 30-day diagnostic covers phases 1 to 4.")
+
+    with st.expander("📈 The analytics ladder: descriptive → diagnostic → predictive → prescriptive"):
+        show_df(pd.DataFrame(ANALYTICS_LADDER))
+
+    m_col1, m_col2, m_col3 = st.columns(3)
+    c_ds_choice = m_col1.selectbox("Active Dataset Lens:", ["Sanitized Fake Data", "Cleaned Real Data"], key=f"c_ds_{sig}")
+    active_metric = m_col2.selectbox("Primary KPI Metric (Define Once):", options=numeric_cols if numeric_cols else [None], key=f"m_kpi_{sig}")
+    active_segment = m_col3.selectbox("Workforce / Business Segment:", options=cat_cols if cat_cols else [None], key=f"m_seg_{sig}")
+
+    active_ins_df = sanitized_df if c_ds_choice == "Sanitized Fake Data" else cleaned_df
+
+    f_col1, f_col2 = st.columns([1, 2])
+    decision_owner = f_col1.text_input("Decision Owner (Phase 1)", value="Operations & People Leadership", key=f"own_{sig}")
+    hypothesis_input = f_col2.text_input(
+        "Testable Hypothesis (Phase 1)",
+        value=f"Differences in {active_metric or 'performance'} across {active_segment or 'segments'} reflect operational bottlenecks rather than random noise.",
+        key=f"hyp_{sig}",
+    )
+
+    r_col1, r_col2, r_col3, r_col4 = st.columns(4)
+    r_reach = r_col1.number_input("Phase 4 RICE Reach", min_value=1, value=max(len(active_ins_df), 10), key=f"r_reach_{sig}")
+    r_impact = r_col2.selectbox("Phase 4 RICE Impact", [0.25, 0.5, 1.0, 2.0, 3.0], index=3, key=f"r_imp_{sig}")
+    r_conf = r_col3.slider("Phase 4 RICE Confidence (%)", min_value=10, max_value=100, value=80, step=5, key=f"r_conf_{sig}")
+    r_eff = r_col4.number_input("Phase 4 RICE Effort (wks)", min_value=0.25, value=2.0, step=0.25, key=f"r_eff_{sig}")
+
+    exec_pack = build_five_phase_execution_pack(
+        df=active_ins_df,
+        dataset_label=c_ds_choice,
+        table_name=selected_table,
+        noise_pct=float(noise_pct),
+        num_col=active_metric,
+        cat_col=active_segment,
+        decision_owner=decision_owner,
+        hypothesis_text=hypothesis_input,
+        reach=int(r_reach),
+        impact=float(r_impact),
+        confidence_pct=int(r_conf),
+        effort_weeks=float(r_eff),
+    )
+
+    tab_phases, tab_p12, tab_p3, tab_p45 = st.tabs(
+        [
+            "🧭 5-Phase Blueprint",
+            "1–2: Frame & Baseline (PESTEL/SWOT/5 Forces)",
+            "3: Diagnose (Hypothesis, VRIN, BCG, Blue Ocean)",
+            "4–5: Decide & Act (RICE, Fairness, Monitor)",
+        ]
+    )
+
+    with tab_phases:
+        dl_button(
+            "Download Complete 5-Phase Diagnostic Report (.md)",
+            str(exec_pack["md_report"]).encode("utf-8"),
+            f"marec_5phase_diagnostic_{selected_table}.md",
+            "text/markdown",
+            f"dl_5p_{sig}",
+        )
+        st.markdown("#### 5-Phase Blueprint & Tooling Matrix (Python, R Programming, Power BI, Tableau)")
+        show_df(exec_pack["blueprint_df"])
+        for p in ENGAGEMENT_PHASES:
+            st.markdown(
+                html_block(
+                    f"""
+<div class="phase-card">
+<div class="phase-title"><span class="phase-badge">{p['phase_num']}</span>{p['title']}</div>
+<div class="track-line"><span class="track-label">HR Analytics</span>{p['hr_analytics']}</div>
+<div class="track-line"><span class="track-label">People Analytics</span>{p['people_analytics']}</div>
+<div class="track-line"><span class="track-label">Consulting</span>{p['consulting']}</div>
+<div class="track-tools">Tools (Python · R Programming · Power BI · Tableau): {p['tools']}</div>
+</div>
+"""
+                ),
+                unsafe_allow_html=True,
+            )
+
+    with tab_p12:
+        st.markdown("#### Phase 1: Frame the Decision")
+        show_df(exec_pack["phase_1_df"])
+        st.markdown("#### Phase 2: Baseline & Environment (PESTEL, SWOT & Porter's Five Forces)")
+        show_df(exec_pack["phase_2_df"])
+
+    with tab_p3:
+        st.markdown("#### Phase 3: Diagnose — Benchmarks, Hypothesis Testing, VRIN & Blue Ocean")
+        show_df(exec_pack["phase_3_df"])
+        st.markdown("#### BCG Matrix Positioning")
+        if not exec_pack["bcg_df"].empty:
+            show_df(exec_pack["bcg_df"])
+        else:
+            st.caption("Select both a segment and numeric KPI above to populate the BCG Matrix.")
+
+    with tab_p45:
+        p_m1, p_m2, p_m3 = st.columns(3)
+        p_m1.metric("Phase 4 RICE Score", exec_pack["rice_score"])
+        p_m2.metric("Leading Segment", exec_pack["top_seg"])
+        p_m3.metric("High-to-Low Spread", f"{exec_pack['spread_ratio']}x")
+        st.markdown("#### Phase 4: Decide (Cost/Benefit, Fairness Check & RICE Plan)")
+        show_df(exec_pack["phase_4_df"])
+        st.markdown("#### Phase 5: Act & Monitor (Scorecard, Accuracy/Drift & Human Approval)")
+        show_df(exec_pack["phase_5_df"])
+
+
+# ---------------------------------------------------------------------------
+# Tab 4: generative AI safety + vendor checklist
+# ---------------------------------------------------------------------------
+with tab_safety:
+    st.markdown("### Use generative AI safely")
+    st.caption("In HR and workforce decisions, AI touches personal data and decisions about people, so it needs rules before it needs scale.")
+
+    s_left, s_right = st.columns(2)
+    safeguard_checks: List[Tuple[str, bool]] = []
+    with s_left:
+        st.markdown("#### Safeguards in every engagement")
+        for i, (title, desc) in enumerate(SAFEGUARDS):
+            ok = st.checkbox(f"**{title}.** {desc}", key=f"sg_{i}")
+            safeguard_checks.append((f"{title}. {desc}", ok))
+
+    vendor_checks: List[Tuple[str, bool]] = []
+    with s_right:
+        st.markdown("#### Questions to ask any AI vendor")
+        for i, q in enumerate(VENDOR_QUESTIONS):
+            ok = st.checkbox(f"**{i + 1}.** {q}", key=f"vq_{i}")
+            vendor_checks.append((q, ok))
+
+    vendor_name = st.text_input("Vendor / tool being reviewed", value="", key="vendor_name")
+    vendor_notes = st.text_area("Vendor answers and evidence (kept only in this session)", value="", key="vendor_notes", height=110)
+
+    total = len(safeguard_checks) + len(vendor_checks)
+    done = sum(1 for _, ok in safeguard_checks + vendor_checks if ok)
+    st.progress(done / total if total else 0.0, text=f"Readiness checklist: {done} of {total} items confirmed")
+
+    checklist_md = "\n".join(
+        [
+            f"# AI Readiness & Vendor Checklist: {vendor_name or 'Unnamed tool'}",
+            "",
+            "## Safeguards",
+            *[f"- [{'x' if ok else ' '}] {t}" for t, ok in safeguard_checks],
+            "",
+            "## Vendor questions",
+            *[f"- [{'x' if ok else ' '}] {t}" for t, ok in vendor_checks],
+            "",
+            "## Notes and evidence",
+            vendor_notes or "_None recorded._",
+            "",
+            f"**Confirmed: {done} of {total}.** Open items should be resolved before an output is used in a people decision.",
+            "",
+            "_General guidance, not legal advice. Employment, privacy and labor rules vary, so have counsel review policies._",
+        ]
+    )
+    dl_button("Download Checklist (.md)", checklist_md.encode("utf-8"), "marec_ai_vendor_checklist.md", "text/markdown", "dl_checklist")
+
+
+# ---------------------------------------------------------------------------
+# Tab 5: scoping
+# ---------------------------------------------------------------------------
+with tab_scope:
+    st.markdown("### Scope an engagement")
+    st.caption("Each offer has a defined scope, a named deliverable and a measure of success. Pricing is a fixed fee or tied to measured results, set on the scoping call.")
+
+    sc1, sc2 = st.columns(2)
+    client_org = sc1.text_input("Client / organization", value="", key="sc_org")
+    client_type = sc2.selectbox("Organization type", ORG_TYPES, key="sc_type")
+
+    offer_names = [str(o["name"]) for o in OFFERS]
+    offer_choice = st.selectbox("Offer", offer_names, key="sc_offer")
+    offer = next(o for o in OFFERS if o["name"] == offer_choice)
+
+    sc3, sc4 = st.columns(2)
+    decision_text = sc3.text_input("Decision this work supports", value="", key="sc_decision", placeholder="e.g. Go live with automated banquet scheduling?")
+    tool_text = sc4.text_input("Tool or system in scope (if any)", value="", key="sc_tool")
+    data_choice = st.multiselect("Data available (exports you already have)", DATA_SOURCES, default=["Payroll", "Timekeeping"], key="sc_data")
+    pricing = st.radio("Pricing model (set on the scoping call)", ["Fixed fee", "Tied to measured results"], horizontal=True, key="sc_price")
+
+    steps_md = "\n".join(f"{i + 1}. {s}" for i, s in enumerate(offer["steps"]))  # type: ignore[arg-type]
+    scope_md = "\n".join(
+        [
+            f"# Scope Summary: {offer_choice}",
+            f"- **Client**: {client_org or 'TBD'} ({client_type})",
+            f"- **Decision supported**: {decision_text or 'TBD'}",
+            f"- **Tool / system in scope**: {tool_text or 'N/A'}",
+            f"- **Data available**: {', '.join(data_choice) if data_choice else 'TBD'}",
+            f"- **Pricing model**: {pricing} (amount set on the scoping call)",
+            "",
+            "## Steps",
+            steps_md,
+            "",
+            "## Named deliverable",
+            str(offer["deliverable"]),
+            "",
+            "## Measure of success",
+            str(offer["success"]),
+            "",
+            "## Data protection",
+            "Clean locally, model on a synthetic twin with privacy noise, and run real-data scripts behind the client's firewall, under NDA. A named reviewer approves outputs that affect people.",
+            "",
+            "_Prepared by MAREC Insights · Mark Anthony Recio, MBA · marec.site_",
+        ]
+    )
+    st.markdown("#### Preview")
+    st.markdown(scope_md)
+    dl_button("Download Scope Summary (.md)", scope_md.encode("utf-8"), "marec_scope_summary.md", "text/markdown", "dl_scope")
+
+
+# ---------------------------------------------------------------------------
+# Tab 6: developer studio
+# ---------------------------------------------------------------------------
+with tab_dev:
+    st.markdown("### Developer Integration Studio")
+    dev_tab1, dev_tab2, dev_tab3, dev_tab4, dev_tab5 = st.tabs(
+        ["📄 Schema Brief", "🐍 Python", "📊 R", "🐘 PostgreSQL DDL", "📈 Power BI"]
+    )
+    artifacts = generate_dev_artifacts(
+        table_name=selected_table,
+        sql_prefix=sql_prefix,
+        noise_pct=float(noise_pct),
+        num_col=numeric_cols[0] if numeric_cols else None,
+        cat_col=cat_cols[0] if cat_cols else None,
+        columns=list(cleaned_df.columns),
+    )
+    with dev_tab1:
+        st.code(artifacts["Schema Brief"], language="text")
+    with dev_tab2:
+        st.code(artifacts["Python"], language="python")
+    with dev_tab3:
+        st.code(artifacts["R"], language="r")
+    with dev_tab4:
+        st.code(artifacts["PostgreSQL DDL"], language="sql")
+    with dev_tab5:
+        st.code(artifacts["Power BI"], language="dax")
+
 
 st.markdown(
-    '<div class="marec-footer">MAREC Insights · Founded by Mark Anthony Recio</div>',
+    f'<div class="marec-footer">MAREC Insights · People Analytics, Data Science &amp; Management Consulting · Las Vegas, NV · '
+    f'Founded by Mark Anthony Recio, MBA · <a href="{SITE_URL}" style="color:#67E8F9;">marec.site</a></div>',
     unsafe_allow_html=True,
 )
