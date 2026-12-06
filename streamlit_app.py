@@ -301,6 +301,21 @@ DATA_SOURCES: List[str] = [
     "Property management / revenue data", "Banquet event orders", "Other",
 ]
 
+HOW_TO_STEPS: List[str] = [
+    "**Add your data.** Drag in an Excel, CSV or PDF export (payroll, timekeeping, schedules, HRIS). No file? Skip this: sample data is already loaded so you can try everything.",
+    "**Pick a task.** Choose what you want to do: clean data, check an AI tool, run a diagnostic, or scope a client engagement.",
+    "**Review the result.** The app fills in the settings for you. Only open the “optional” boxes if something looks wrong.",
+    "**Download and review.** Save the cleaned file, safe copy, report or scope summary. A named person should review it before anyone acts on it.",
+    "**Privacy tip.** Use real client data only on your own computer. Use the Safe Copy (noise added) with cloud AI tools.",
+]
+
+VIEW_CLEAN = "🧹 Clean my data"
+VIEW_VAL = "✅ Check an AI tool"
+VIEW_DIAG = "📊 30-day diagnostic"
+VIEW_SAFETY = "🛡️ AI safety checklist"
+VIEW_SCOPE = "📝 Scope an engagement"
+VIEW_DEV = "💻 Developer code"
+
 PII_PATTERNS: Dict[str, re.Pattern[str]] = {
     "email": re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$"),
     "phone": re.compile(r"(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}"),
@@ -1050,13 +1065,15 @@ def build_five_phase_execution_pack(
 # Sidebar
 # ---------------------------------------------------------------------------
 with st.sidebar:
-    st.header("🛡️ MAREC Controls")
-    noise_pct = st.slider("Differential Privacy Noise (%)", min_value=0, max_value=50, value=10, step=1)
-    sql_prefix = st.text_input("SQL Table Prefix", value="safe_table_")
+    st.header("🦜 MAREC Studio")
+    with st.expander("⚙️ Advanced settings (optional)", expanded=False):
+        noise_pct = st.slider("Privacy noise on the safe copy (%)", min_value=0, max_value=50, value=10, step=1)
+        sql_prefix = st.text_input("SQL table prefix", value="safe_table_")
+        parse_text_cols = st.checkbox("Parse unstructured text columns", value=True)
 
     st.divider()
-    st.subheader("🔒 Privacy & Parsing Brief")
-    st.markdown(f"**Current Noise Injection:** `{noise_pct}%`")
+    st.subheader("🔒 Privacy")
+    st.markdown(f"**Noise on the safe copy:** `{noise_pct}%`")
     st.caption(
         "Clean locally, model on a synthetic twin with privacy noise, then run the real SQL, "
         "Python or R scripts behind your firewall. Cloud AI never sees real figures."
@@ -1112,8 +1129,13 @@ scheduling tools, for hospitality and shift-based employers in Las Vegas and rem
 # ---------------------------------------------------------------------------
 # Shared data intake
 # ---------------------------------------------------------------------------
+with st.expander("📖 How to use this app (5 quick steps)", expanded=True):
+    for _i, _step in enumerate(HOW_TO_STEPS, start=1):
+        st.markdown(f"{_i}. {_step}")
+
+st.markdown("### Step 1 · Add your data")
 uploaded_files = st.file_uploader(
-    "Upload Data Source (Excel .xlsx/.xls, CSV .csv, or Unstructured PDF .pdf). Exports from HRIS, payroll, timekeeping, schedules or a scheduling tool work best.",
+    "Drag in an Excel, CSV or PDF file (or skip to use the sample data)",
     type=["xlsx", "xls", "csv", "pdf"],
     accept_multiple_files=True,
 )
@@ -1121,12 +1143,12 @@ uploaded_files = st.file_uploader(
 sources_map, load_msg = load_sources_from_upload(uploaded_files)
 st.success(load_msg)
 
-sel_col, parse_col = st.columns([2, 1])
-with sel_col:
-    selected_table = st.selectbox("📌 Select Table / Tab / Parsed Source:", options=list(sources_map.keys()))
-with parse_col:
-    st.write("")
-    parse_text_cols = st.checkbox("🔍 Parse unstructured text columns", value=True)
+_table_names = list(sources_map.keys())
+if len(_table_names) > 1:
+    selected_table = st.selectbox("Which sheet or file do you want to work with?", options=_table_names)
+else:
+    selected_table = _table_names[0]
+    st.caption(f"Working with: `{selected_table}`")
 
 raw_table_df = sources_map[selected_table]
 cleaned_df, scorecard = clean_and_score_table(raw_table_df, parse_text=parse_text_cols)
@@ -1142,22 +1164,21 @@ sig = hashlib.md5(f"{selected_table}|{noise_pct}|{parse_text_cols}|{len(cleaned_
 numeric_cols = [c for c in cleaned_df.select_dtypes(include=["number"]).columns if not str(c).endswith(DERIVED_SUFFIXES)]
 cat_cols = segment_candidates(cleaned_df, scorecard.pii_column_names)
 
-(tab_intake, tab_val, tab_diag, tab_safety, tab_scope, tab_dev) = st.tabs(
-    [
-        "1 · Data Intake & Privacy",
-        "2 · AI Tool Validation (Offer 1)",
-        "3 · 30-Day Diagnostic (Offer 2)",
-        "4 · AI Safety & Vendor Checklist",
-        "5 · Scope an Engagement",
-        "6 · Developer Studio",
-    ]
+st.markdown("### Step 2 · What do you want to do?")
+view = st.radio(
+    "Choose a task",
+    [VIEW_CLEAN, VIEW_VAL, VIEW_DIAG, VIEW_SAFETY, VIEW_SCOPE, VIEW_DEV],
+    horizontal=True,
+    label_visibility="collapsed",
+    key="task_view",
 )
 
 
 # ---------------------------------------------------------------------------
 # Tab 1: intake & privacy
 # ---------------------------------------------------------------------------
-with tab_intake:
+if view == VIEW_CLEAN:
+    st.info("**What to do:** check the health scorecard, then download the Cleaned file (for you) or the Safe Copy (for cloud AI tools). Nothing else is required.")
     st.markdown(f"### 📋 Data Health Scorecard: `{selected_table}`")
     h1, h2, h3, h4 = st.columns(4)
     h1.metric("Completeness", f"{scorecard.completeness_pct}%")
@@ -1222,14 +1243,21 @@ with tab_intake:
 # ---------------------------------------------------------------------------
 # Tab 2: Offer 1 validation
 # ---------------------------------------------------------------------------
-with tab_val:
+if view == VIEW_VAL:
+    st.info("**What to do:** the app auto-detects your actuals and the tool's forecast. Read the verdict (GO, FIX or HOLD), then download the report. Try the built-in AI_Tool_Backtest sample first.")
     st.markdown("### Independent AI & Workforce Tool Validation")
     st.caption(
         "Tests a scheduling, forecasting or HR AI tool on your own actuals and work rules, then returns a "
         "go, fix or hold verdict. MAREC sells no software, so the check is independent of any vendor."
     )
 
-    lens = st.radio(
+    _auto_ok = (
+        _guess(numeric_cols, ("actual",)) != "(none)"
+        and _guess(numeric_cols, ("forecast", "pred", "tool")) != "(none)"
+    )
+    _map_box = st.expander("Column matching (auto-detected; change only if wrong)", expanded=not _auto_ok)
+    _det = st.expander("Report details and data version (optional)", expanded=False)
+    lens = _det.radio(
         "Dataset lens",
         ["Cleaned Real Data (run locally)", "Sanitized Fake Data (safe for cloud AI)"],
         horizontal=True,
@@ -1240,11 +1268,11 @@ with tab_val:
     num_opts = ["(none)"] + numeric_cols
     grp_opts = ["(none)"] + cat_cols
 
-    m1, m2, m3 = st.columns(3)
+    m1, m2, m3 = _map_box.columns(3)
     actual_choice = m1.selectbox("Actuals column", num_opts, index=num_opts.index(_guess(numeric_cols, ("actual",))), key=f"v_act_{sig}")
     pred_choice = m2.selectbox("Tool forecast / output column", num_opts, index=num_opts.index(_guess(numeric_cols, ("forecast", "pred", "tool"))), key=f"v_pred_{sig}")
     group_choice = m3.selectbox("Group column (fairness)", grp_opts, index=grp_opts.index(_guess(cat_cols, ("department", "dept", "segment", "group", "shift"))), key=f"v_grp_{sig}")
-    m4, m5 = st.columns(2)
+    m4, m5 = _map_box.columns(2)
     sched_choice = m4.selectbox("Scheduled hours column (optional)", num_opts, index=num_opts.index(_guess(numeric_cols, ("sched",))), key=f"v_sch_{sig}")
     ot_choice = m5.selectbox("Overtime hours column (optional)", num_opts, index=num_opts.index(_guess(numeric_cols, ("overtime", "ot_"))), key=f"v_ot_{sig}")
 
@@ -1257,7 +1285,7 @@ with tab_val:
         rule_cap = t4.slider("Overtime cap (% of scheduled hours)", 1, 50, 10, key=f"t_cap_{sig}")
         rule_max = t5.slider("Max share of rows over the cap (%)", 0, 50, 5, key=f"t_rule_{sig}")
 
-    r1, r2 = st.columns(2)
+    r1, r2 = _det.columns(2)
     tool_name = r1.text_input("Tool being validated", value="Scheduling / forecasting tool", key=f"v_tool_{sig}")
     reviewer = r2.text_input("Named reviewer (human approval)", value="To be assigned", key=f"v_rev_{sig}")
 
@@ -1281,9 +1309,9 @@ with tab_val:
             st.warning("No usable numeric rows after cleaning. Check the selected columns.")
         else:
             msg = {
-                "GO": "Verdict: GO. Every tested threshold was met.",
-                "FIX": "Verdict: FIX. Address the failed checks, then re-run before relying on the tool.",
-                "HOLD": "Verdict: HOLD. Multiple failures or accuracy far outside tolerance.",
+                "GO": "✅ GO: the tool passed every check. You can rely on it, with the monitoring plan in the report.",
+                "FIX": "🟡 FIX: the tool is close but failed one or two checks. Ask the vendor to fix them, then re-run this check.",
+                "HOLD": "🔴 HOLD: do not rely on the tool yet. Several checks failed or accuracy is far off.",
             }[res.verdict]
             if res.verdict == "GO":
                 st.success(msg)
@@ -1329,21 +1357,23 @@ with tab_val:
 # ---------------------------------------------------------------------------
 # Tab 3: Offer 2 diagnostic
 # ---------------------------------------------------------------------------
-with tab_diag:
+if view == VIEW_DIAG:
+    st.info("**What to do:** the diagnostic fills itself in. Review the five phases below, then download the report. Open “Customize” only to change the KPI, segment or hypothesis.")
     st.markdown("### 30-Day People Analytics & Strategy Diagnostic")
     st.caption("HR analytics measures what is happening, people analytics explains why, and management consulting turns both into a decision. The 30-day diagnostic covers phases 1 to 4.")
 
     with st.expander("📈 The analytics ladder: descriptive → diagnostic → predictive → prescriptive"):
         show_df(pd.DataFrame(ANALYTICS_LADDER))
 
-    m_col1, m_col2, m_col3 = st.columns(3)
+    _cust = st.expander("Customize the diagnostic (optional)", expanded=False)
+    m_col1, m_col2, m_col3 = _cust.columns(3)
     c_ds_choice = m_col1.selectbox("Active Dataset Lens:", ["Sanitized Fake Data", "Cleaned Real Data"], key=f"c_ds_{sig}")
     active_metric = m_col2.selectbox("Primary KPI Metric (Define Once):", options=numeric_cols if numeric_cols else [None], key=f"m_kpi_{sig}")
     active_segment = m_col3.selectbox("Workforce / Business Segment:", options=cat_cols if cat_cols else [None], key=f"m_seg_{sig}")
 
     active_ins_df = sanitized_df if c_ds_choice == "Sanitized Fake Data" else cleaned_df
 
-    f_col1, f_col2 = st.columns([1, 2])
+    f_col1, f_col2 = _cust.columns([1, 2])
     decision_owner = f_col1.text_input("Decision Owner (Phase 1)", value="Operations & People Leadership", key=f"own_{sig}")
     hypothesis_input = f_col2.text_input(
         "Testable Hypothesis (Phase 1)",
@@ -1351,7 +1381,7 @@ with tab_diag:
         key=f"hyp_{sig}",
     )
 
-    r_col1, r_col2, r_col3, r_col4 = st.columns(4)
+    r_col1, r_col2, r_col3, r_col4 = _cust.columns(4)
     r_reach = r_col1.number_input("Phase 4 RICE Reach", min_value=1, value=max(len(active_ins_df), 10), key=f"r_reach_{sig}")
     r_impact = r_col2.selectbox("Phase 4 RICE Impact", [0.25, 0.5, 1.0, 2.0, 3.0], index=3, key=f"r_imp_{sig}")
     r_conf = r_col3.slider("Phase 4 RICE Confidence (%)", min_value=10, max_value=100, value=80, step=5, key=f"r_conf_{sig}")
@@ -1436,7 +1466,8 @@ with tab_diag:
 # ---------------------------------------------------------------------------
 # Tab 4: generative AI safety + vendor checklist
 # ---------------------------------------------------------------------------
-with tab_safety:
+if view == VIEW_SAFETY:
+    st.info("**What to do:** tick each item you have confirmed with the vendor, add notes, and download the checklist.")
     st.markdown("### Use generative AI safely")
     st.caption("In HR and workforce decisions, AI touches personal data and decisions about people, so it needs rules before it needs scale.")
 
@@ -1486,7 +1517,8 @@ with tab_safety:
 # ---------------------------------------------------------------------------
 # Tab 5: scoping
 # ---------------------------------------------------------------------------
-with tab_scope:
+if view == VIEW_SCOPE:
+    st.info("**What to do:** fill in the client details, pick an offer, and download the scope summary.")
     st.markdown("### Scope an engagement")
     st.caption("Each offer has a defined scope, a named deliverable and a measure of success. Pricing is a fixed fee or tied to measured results, set on the scoping call.")
 
@@ -1537,7 +1569,8 @@ with tab_scope:
 # ---------------------------------------------------------------------------
 # Tab 6: developer studio
 # ---------------------------------------------------------------------------
-with tab_dev:
+if view == VIEW_DEV:
+    st.info("**Optional:** only needed if you are handing code to a developer.")
     st.markdown("### Developer Integration Studio")
     dev_tab1, dev_tab2, dev_tab3, dev_tab4, dev_tab5 = st.tabs(
         ["📄 Schema Brief", "🐍 Python", "📊 R", "🐘 PostgreSQL DDL", "📈 Power BI"]
