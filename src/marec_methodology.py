@@ -48,6 +48,20 @@ ENGAGEMENT_PHASES: List[Dict[str, str]] = [
 ]
 
 
+def _df_to_md(df: pd.DataFrame) -> str:
+    """Render a DataFrame as a Markdown table without requiring optional tabulate."""
+    if df is None or df.empty:
+        return "_No rows available._"
+    cols = [str(c) for c in df.columns]
+    header = "| " + " | ".join(cols) + " |"
+    sep = "| " + " | ".join("---" for _ in cols) + " |"
+    body_lines = []
+    for _, row in df.iterrows():
+        cells = [str(row[c]).replace("|", "\\|").replace("\n", " ") for c in df.columns]
+        body_lines.append("| " + " | ".join(cells) + " |")
+    return "\n".join([header, sep] + body_lines)
+
+
 def build_five_phase_execution_pack(
     df: pd.DataFrame,
     dataset_label: str,
@@ -175,6 +189,8 @@ def build_five_phase_execution_pack(
         ]
     )
 
+    bcg_df = pd.DataFrame(bcg_rows)
+
     md_report = "\n".join(
         [
             f"# MAREC Insights — 5-Phase Engagement Blueprint & Diagnostic ({table_name})",
@@ -184,24 +200,24 @@ def build_five_phase_execution_pack(
             f"- **RICE Priority Score**: {rice_score}",
             "",
             "## 5-Phase Blueprint & Tooling Matrix (Python, R Programming, Power BI, Tableau)",
-            blueprint_df.to_markdown(index=False),
+            _df_to_md(blueprint_df),
             "",
             "## Phase 1: Frame the Decision",
-            phase_1_df.to_markdown(index=False),
+            _df_to_md(phase_1_df),
             "",
             "## Phase 2: Baseline & Environment (PESTEL, SWOT, Porter's Five Forces)",
-            phase_2_df.to_markdown(index=False),
+            _df_to_md(phase_2_df),
             "",
             "## Phase 3: Diagnose (Benchmarks, Hypothesis Testing, VRIN, BCG, Blue Ocean)",
-            phase_3_df.to_markdown(index=False),
+            _df_to_md(phase_3_df),
             "",
-            pd.DataFrame(bcg_rows).to_markdown(index=False) if bcg_rows else "_Select segment & numeric metric for BCG table._",
+            _df_to_md(bcg_df) if not bcg_df.empty else "_Select segment & numeric metric for BCG table._",
             "",
             "## Phase 4: Decide (Cost/Benefit, Fairness Check, RICE Plan)",
-            phase_4_df.to_markdown(index=False),
+            _df_to_md(phase_4_df),
             "",
             "## Phase 5: Act & Monitor (Scorecard, Accuracy/Drift & Human Approval, Change Management)",
-            phase_5_df.to_markdown(index=False),
+            _df_to_md(phase_5_df),
         ]
     )
 
@@ -214,7 +230,7 @@ def build_five_phase_execution_pack(
         "phase_1_df": phase_1_df,
         "phase_2_df": phase_2_df,
         "phase_3_df": phase_3_df,
-        "bcg_df": pd.DataFrame(bcg_rows),
+        "bcg_df": bcg_df,
         "phase_4_df": phase_4_df,
         "phase_5_df": phase_5_df,
         "md_report": md_report,
