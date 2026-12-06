@@ -2,10 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import io
-import json
 import re
-import urllib.error
-import urllib.request
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
@@ -408,15 +405,13 @@ def generate_dev_artifacts(
     safe_cat = cat_col or (columns[0] if columns else "segment")
     cols_preview = ", ".join(columns[:8]) if columns else "*"
 
-    ai_prompt = (
-        f"Act as an expert Data Analyst & Management Consultant. Analyzing table `{safe_table}` "
-        f"(noise level: {noise_pct:.0f}%). Key columns: {cols_preview}. "
-        f"Evaluate `{safe_num}` by `{safe_cat}` across HR Analytics, People Analytics, "
+    prompt_spec = (
+        f"Dataset table: `{safe_table}` | Noise level: {noise_pct:.0f}% | Key columns: {cols_preview}. "
+        f"Analyze `{safe_num}` grouped by `{safe_cat}` across HR Analytics, People Analytics, "
         f"and Management Consulting (PESTEL, SWOT, Porter's Five Forces, VRIN, BCG, Blue Ocean, RICE)."
     )
 
     python_code = f"""import pandas as pd
-import numpy as np
 
 real_df = pd.read_csv("{table_name}_cleaned_real.csv")
 fake_df = pd.read_csv("{table_name}_sanitized_fake_{int(noise_pct)}pct.csv")
@@ -480,7 +475,7 @@ DIVIDE(
 """
 
     return {
-        "AI Prompt": ai_prompt,
+        "Schema Brief": prompt_spec,
         "Python": python_code,
         "R": r_code,
         "PostgreSQL DDL": pg_ddl,
@@ -596,7 +591,7 @@ def build_five_phase_execution_pack(
     phase_5_df = pd.DataFrame(
         [
             {"Lens": "HR Analytics — Scorecard & Dashboard", "DS & BI Tools": "Power BI & Tableau", "Deliverable": f"Publish Power BI DAX, Tableau views & PostgreSQL tables for `{table_name}`."},
-            {"Lens": "People Analytics — Accuracy, Drift & Human Approval", "DS & BI Tools": "Python & R Programming", "Deliverable": "Keep human-in-the-loop sign-off on all AI/model recommendations and monitor metric drift."},
+            {"Lens": "People Analytics — Accuracy, Drift & Human Approval", "DS & BI Tools": "Python & R Programming", "Deliverable": "Keep human-in-the-loop sign-off on all model outputs and monitor metric drift."},
             {"Lens": "Consulting — Change Management & Review", "DS & BI Tools": "Power BI & Tableau", "Deliverable": "30-day diagnostic checkpoint reviewing KPI movement against Phase 1 baseline."},
         ]
     )
@@ -662,230 +657,10 @@ def build_five_phase_execution_pack(
     }
 
 
-def generate_discipline_scripts(
-    approach: str,
-    phase_focus: str,
-    user_ask: str,
-    table_name: str,
-    sql_prefix: str,
-    dataset_label: str,
-    num_col: Optional[str],
-    cat_col: Optional[str],
-    columns: List[str],
-) -> Dict[str, str]:
-    safe_table = f"{sql_prefix}{table_name}" if sql_prefix else table_name
-    num_c = num_col or (columns[0] if columns else "metric_value")
-    cat_c = cat_col or (columns[0] if columns else "segment")
-    ask_clean = user_ask.strip() if user_ask and user_ask.strip() else f"Evaluate {num_c} across {cat_c} and separate signal from noise."
-
-    if approach == "HR Analytics (What is happening)":
-        python_script = f"""import pandas as pd
-
-# Phase: {phase_focus} | Ask: {ask_clean}
-df = pd.read_csv("{table_name}_sanitized_fake.csv") if "{dataset_label}".startswith("Sanitized") else pd.read_csv("{table_name}_cleaned_real.csv")
-
-if "{cat_c}" in df.columns and "{num_c}" in df.columns:
-    scorecard = (
-        df.groupby("{cat_c}", dropna=False)["{num_c}"]
-        .agg(records="count", baseline_mean="mean", median="median", total="sum")
-        .round(2)
-        .sort_values("total", ascending=False)
-    )
-    scorecard["pct_of_total"] = (100 * scorecard["total"] / max(scorecard["total"].sum(), 1e-6)).round(1)
-    print(scorecard)
-"""
-        r_script = f"""library(dplyr)
-library(readr)
-
-# Phase: {phase_focus} | Ask: {ask_clean}
-df <- read_csv("{table_name}_sanitized_fake.csv", show_col_types = FALSE)
-
-if (all(c("{cat_c}", "{num_c}") %in% names(df))) {{
-  hr_scorecard <- df %>%
-    group_by(.data[["{cat_c}"]]) %>%
-    summarise(
-      records = n(),
-      baseline_mean = round(mean(.data[["{num_c}"]], na.rm = TRUE), 2),
-      total_metric = round(sum(.data[["{num_c}"]], na.rm = TRUE), 2),
-      .groups = "drop"
-    ) %>%
-    arrange(desc(total_metric))
-  print(hr_scorecard)
-}}
-"""
-        dax_script = f"""// Phase: {phase_focus} | Ask: {ask_clean}
-Baseline {num_c} = AVERAGE('{safe_table}'[{num_c}])
-Total {num_c} = SUM('{safe_table}'[{num_c}])
-{cat_c} Share % = DIVIDE(SUM('{safe_table}'[{num_c}]), CALCULATE(SUM('{safe_table}'[{num_c}]), ALL('{safe_table}'[{cat_c}])))
-"""
-        sql_script = f"""-- Phase: {phase_focus} | Ask: {ask_clean}
-SELECT
-    COALESCE(CAST("{cat_c}" AS VARCHAR), 'Unassigned') AS segment_name,
-    COUNT(*) AS record_count,
-    ROUND(AVG(CAST("{num_c}" AS DOUBLE PRECISION))::numeric, 2) AS baseline_mean,
-    ROUND(SUM(CAST("{num_c}" AS DOUBLE PRECISION))::numeric, 2) AS total_metric
-FROM {safe_table}
-GROUP BY 1
-ORDER BY total_metric DESC;
-"""
-    elif approach in ("People Analytics (Why it happens)", "Data Science (Hypothesis, Noise & Drift)"):
-        python_script = f"""import pandas as pd
-import numpy as np
-
-# Phase: {phase_focus} | Ask: {ask_clean}
-df = pd.read_csv("{table_name}_sanitized_fake.csv") if "{dataset_label}".startswith("Sanitized") else pd.read_csv("{table_name}_cleaned_real.csv")
-
-if "{cat_c}" in df.columns and "{num_c}" in df.columns:
-    clean_sub = df[["{cat_c}", "{num_c}"]].dropna()
-    summary = (
-        clean_sub.groupby("{cat_c}")["{num_c}"]
-        .agg(n="count", mean="mean", std="std", p90=lambda s: np.percentile(s, 90))
-        .round(2)
-    )
-    summary["parity_vs_median"] = (summary["mean"] / max(summary["mean"].median(), 1e-6)).round(2)
-    print(summary)
-"""
-        r_script = f"""library(dplyr)
-library(readr)
-
-# Phase: {phase_focus} | Ask: {ask_clean}
-df <- read_csv("{table_name}_sanitized_fake.csv", show_col_types = FALSE)
-
-if (all(c("{cat_c}", "{num_c}") %in% names(df))) {{
-  fit <- aov(df[["{num_c}"]] ~ as.factor(df[["{cat_c}"]]))
-  print(summary(fit))
-}}
-"""
-        dax_script = f"""// Phase: {phase_focus} | Ask: {ask_clean}
-{num_c} Std Dev = STDEV.S('{safe_table}'[{num_c}])
-Fairness Parity Ratio = DIVIDE(AVERAGE('{safe_table}'[{num_c}]), CALCULATE(MEDIAN('{safe_table}'[{num_c}]), ALL('{safe_table}')))
-"""
-        sql_script = f"""-- Phase: {phase_focus} | Ask: {ask_clean}
-WITH portfolio AS (
-    SELECT AVG(CAST("{num_c}" AS DOUBLE PRECISION)) AS mu, STDDEV_POP(CAST("{num_c}" AS DOUBLE PRECISION)) AS sigma
-    FROM {safe_table} WHERE "{num_c}" IS NOT NULL
-)
-SELECT
-    COALESCE(CAST(t."{cat_c}" AS VARCHAR), 'Unassigned') AS segment_name,
-    COUNT(*) AS n_records,
-    ROUND(AVG(CAST(t."{num_c}" AS DOUBLE PRECISION))::numeric, 2) AS segment_mean,
-    ROUND(((AVG(CAST(t."{num_c}" AS DOUBLE PRECISION)) - MAX(p.mu)) / NULLIF(MAX(p.sigma), 0))::numeric, 2) AS z_diff_from_portfolio
-FROM {safe_table} t CROSS JOIN portfolio p
-GROUP BY 1 ORDER BY segment_mean DESC;
-"""
-    else:
-        python_script = f"""import pandas as pd
-import numpy as np
-
-# Phase: {phase_focus} | Ask: {ask_clean}
-df = pd.read_csv("{table_name}_sanitized_fake.csv") if "{dataset_label}".startswith("Sanitized") else pd.read_csv("{table_name}_cleaned_real.csv")
-
-if "{cat_c}" in df.columns and "{num_c}" in df.columns:
-    bcg = df.groupby("{cat_c}", dropna=False)["{num_c}"].agg(volume="count", avg_metric="mean", total_metric="sum").dropna()
-    vol_med = bcg["volume"].median()
-    val_med = bcg["avg_metric"].median()
-    bcg["bcg_quadrant"] = np.where(
-        (bcg["volume"] >= vol_med) & (bcg["avg_metric"] >= val_med), "Star",
-        np.where((bcg["volume"] >= vol_med) & (bcg["avg_metric"] < val_med), "Cash Cow",
-        np.where((bcg["volume"] < vol_med) & (bcg["avg_metric"] >= val_med), "Question Mark", "Dog"))
-    )
-    print(bcg.round(2))
-"""
-        r_script = f"""library(dplyr)
-library(readr)
-
-# Phase: {phase_focus} | Ask: {ask_clean}
-df <- read_csv("{table_name}_sanitized_fake.csv", show_col_types = FALSE)
-
-if (all(c("{cat_c}", "{num_c}") %in% names(df))) {{
-  decision_tbl <- df %>%
-    group_by(.data[["{cat_c}"]]) %>%
-    summarise(volume = n(), avg_metric = mean(.data[["{num_c}"]], na.rm = TRUE), total_metric = sum(.data[["{num_c}"]], na.rm = TRUE), .groups = "drop") %>%
-    arrange(desc(total_metric))
-  print(decision_tbl)
-}}
-"""
-        dax_script = f"""// Phase: {phase_focus} | Ask: {ask_clean}
-Executive Total {num_c} = SUM('{safe_table}'[{num_c}])
-Segment Mean {num_c} = AVERAGE('{safe_table}'[{num_c}])
-"""
-        sql_script = f"""-- Phase: {phase_focus} | Ask: {ask_clean}
-SELECT
-    COALESCE(CAST("{cat_c}" AS VARCHAR), 'Unassigned') AS segment_name,
-    COUNT(*) AS volume,
-    ROUND(AVG(CAST("{num_c}" AS DOUBLE PRECISION))::numeric, 2) AS avg_metric,
-    ROUND(SUM(CAST("{num_c}" AS DOUBLE PRECISION))::numeric, 2) AS total_metric
-FROM {safe_table}
-GROUP BY 1 ORDER BY total_metric DESC;
-"""
-
-    return {
-        "Python": python_script,
-        "R": r_script,
-        "Power BI (DAX)": dax_script,
-        "SQL": sql_script,
-    }
-
-
-def build_chat_guidance_with_code(
-    prompt: str,
-    approach: str,
-    phase_focus: str,
-    user_ask: str,
-    df: pd.DataFrame,
-    table_name: str,
-    sql_prefix: str,
-    dataset_label: str,
-    num_col: Optional[str],
-    cat_col: Optional[str],
-) -> str:
-    is_fake = dataset_label.startswith("Sanitized")
-    privacy_note = (
-        "Privacy Guardrail: **Sanitized Fake Data** active (safe for AI prompts & external sharing; human approval required before production decisions)."
-        if is_fake
-        else "Privacy Guardrail: **Cleaned Real Data** active (keep inside local/authorized workflows; switch to Sanitized Fake Data before external AI sharing)."
-    )
-    combined_ask = user_ask.strip() if user_ask and user_ask.strip() else prompt
-    scripts = generate_discipline_scripts(
-        approach=approach,
-        phase_focus=phase_focus,
-        user_ask=combined_ask,
-        table_name=table_name,
-        sql_prefix=sql_prefix,
-        dataset_label=dataset_label,
-        num_col=num_col,
-        cat_col=cat_col,
-        columns=list(df.columns),
-    )
-    return (
-        f"{privacy_note}\n\n"
-        f"**MAREC Engagement Lens:** {approach} | **Phase:** {phase_focus}\n"
-        f"**Decision / Analytical Ask:** {combined_ask}\n\n"
-        f"### Recommended SQL\n```sql\n{scripts['SQL']}\n```\n\n"
-        f"### Recommended Python\n```python\n{scripts['Python']}\n```\n\n"
-        f"### Recommended R\n```r\n{scripts['R']}\n```\n\n"
-        f"### Recommended Power BI (DAX)\n```dax\n{scripts['Power BI (DAX)']}\n```"
-    )
-
-
 def _csv_bytes(df: pd.DataFrame) -> bytes:
     buf = io.StringIO()
     df.to_csv(buf, index=False)
     return buf.getvalue().encode("utf-8")
-
-
-def _call_openai_chat(base_url: str, api_key: str, model: str, messages: list[dict]) -> str:
-    url = base_url.rstrip("/")
-    if not url.endswith("/chat/completions"):
-        url = f"{url}/chat/completions"
-    payload = json.dumps({"model": model, "messages": messages, "temperature": 0.3}).encode("utf-8")
-    headers = {"Content-Type": "application/json"}
-    if api_key.strip():
-        headers["Authorization"] = f"Bearer {api_key.strip()}"
-    req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
-    with urllib.request.urlopen(req, timeout=25) as resp:
-        res = json.loads(resp.read().decode("utf-8"))
-    return res["choices"][0]["message"]["content"]
 
 
 with st.sidebar:
@@ -894,11 +669,11 @@ with st.sidebar:
     sql_prefix = st.text_input("SQL Table Prefix", value="safe_table_")
 
     st.divider()
-    st.subheader("🔒 Privacy & AI Safety Brief")
+    st.subheader("🔒 Privacy & Parsing Brief")
     st.markdown(f"**Current Noise Injection:** `{noise_pct}%`")
     st.caption(
         "Applies randomized mathematical fuzzing to quantitative columns while structuring "
-        "unstructured text logs and parsing PDFs. Monitor accuracy and drift, with human approval."
+        "unstructured text logs and parsing PDFs into clean tabular schemas."
     )
 
     with st.expander("🧭 How a MAREC Engagement Works", expanded=False):
@@ -918,7 +693,7 @@ st.markdown(
         <p class="marec-sub">
             <strong>HR analytics</strong> measures what is happening, <strong>people analytics</strong> explains why,
             and <strong>management consulting</strong> turns both into a decision. Every phase uses all three—backed by
-            automated ETL, privacy-safe synthetic data, and runnable Python, R, Power BI, and SQL artifacts.
+            automated ETL, privacy-safe synthetic data, and Python, R, Power BI, and SQL artifacts.
         </p>
     </div>
     """,
@@ -949,7 +724,7 @@ sanitized_df = build_sanitized_fake_data(
 
 sig = hashlib.md5(f"{selected_table}|{noise_pct}|{parse_text_cols}|{len(cleaned_df)}".encode("utf-8")).hexdigest()[:8]
 
-st.markdown(f"## 📋 1. Data Health Scorecard (HR Analytics Baseline): `{selected_table}`")
+st.markdown(f"## 📋 1. Data Health Scorecard: `{selected_table}`")
 h1, h2, h3, h4 = st.columns(4)
 h1.metric("Completeness", f"{scorecard.completeness_pct}%")
 h2.metric("Missing Values", scorecard.missing_values)
@@ -1012,7 +787,7 @@ with st.expander("🛡️ Deep Dive: Differential Privacy, Drift & Unstructured 
 
 st.markdown("## 4. Developer Integration Studio")
 dev_tab1, dev_tab2, dev_tab3, dev_tab4, dev_tab5 = st.tabs(
-    ["🤖 AI Prompt", "🐍 Python", "📊 R", "🐘 PostgreSQL DDL", "📈 Power BI"]
+    ["📄 Schema Brief", "🐍 Python", "📊 R", "🐘 PostgreSQL DDL", "📈 Power BI"]
 )
 
 artifacts = generate_dev_artifacts(
@@ -1025,7 +800,7 @@ artifacts = generate_dev_artifacts(
 )
 
 with dev_tab1:
-    st.code(artifacts["AI Prompt"], language="text")
+    st.code(artifacts["Schema Brief"], language="text")
 with dev_tab2:
     st.code(artifacts["Python"], language="python")
 with dev_tab3:
@@ -1036,7 +811,7 @@ with dev_tab5:
     st.code(artifacts["Power BI"], language="dax")
 
 st.divider()
-st.markdown("## 5. MAREC 5-Phase Engagement & AI Decision Workbench")
+st.markdown("## 5. MAREC 5-Phase Engagement Blueprint")
 
 m_col1, m_col2, m_col3 = st.columns(3)
 c_ds_choice = m_col1.selectbox("Active Dataset Lens:", ["Sanitized Fake Data", "Cleaned Real Data"], key=f"c_ds_{sig}")
@@ -1074,19 +849,12 @@ exec_pack = build_five_phase_execution_pack(
     effort_weeks=float(r_eff),
 )
 
-(
-    tab_phases,
-    tab_p12,
-    tab_p3,
-    tab_p45,
-    tab_ai_studio,
-) = st.tabs(
+tab_phases, tab_p12, tab_p3, tab_p45 = st.tabs(
     [
         "🧭 5-Phase Engagement Blueprint",
         "1–2: Frame & Baseline (PESTEL/SWOT/5 Forces)",
         "3: Diagnose (Hypothesis, VRIN, BCG, Blue Ocean)",
         "4–5: Decide & Act (RICE, Fairness, Monitor)",
-        "🤖 AI Chatbox & Code Advisor",
     ]
 )
 
@@ -1139,170 +907,3 @@ with tab_p45:
     st.dataframe(exec_pack["phase_4_df"], use_container_width=True, hide_index=True)
     st.markdown("### Phase 5: Act & Monitor (Scorecard, Accuracy/Drift & Human Approval)")
     st.dataframe(exec_pack["phase_5_df"], use_container_width=True, hide_index=True)
-
-with tab_ai_studio:
-    st.markdown("### AI Chatbox & Code Advisor (HR Analytics · People Analytics · Data Science · Consulting)")
-    st.caption(
-        "Combines privacy-safe Sanitized Fake Data context with runnable Python, R, Power BI (DAX), "
-        "and SQL scripts tailored to your active engagement phase and analytical ask."
-    )
-
-    a_col1, a_col2, a_col3 = st.columns([1.2, 1.2, 1.6])
-    chat_approach = a_col1.selectbox(
-        "Discipline Lens",
-        [
-            "Full MAREC Integrated Approach",
-            "HR Analytics (What is happening)",
-            "People Analytics (Why it happens)",
-            "Data Science (Hypothesis, Noise & Drift)",
-            "Management Consulting (Turn into a decision)",
-        ],
-        key=f"chat_app_{sig}",
-    )
-    phase_focus = a_col2.selectbox(
-        "Engagement Phase",
-        [
-            "1. Frame the decision",
-            "2. Baseline and environment",
-            "3. Diagnose",
-            "4. Decide",
-            "5. Act and monitor",
-        ],
-        index=2,
-        key=f"chat_ph_{sig}",
-    )
-    user_ask_input = a_col3.text_input(
-        "Your Ask / Decision Objective",
-        value=hypothesis_input,
-        key=f"chat_ask_{sig}",
-    )
-
-    chat_scripts = generate_discipline_scripts(
-        approach=chat_approach,
-        phase_focus=phase_focus,
-        user_ask=user_ask_input,
-        table_name=selected_table,
-        sql_prefix=sql_prefix,
-        dataset_label=c_ds_choice,
-        num_col=active_metric,
-        cat_col=active_segment,
-        columns=list(cleaned_df.columns),
-    )
-
-    with st.expander("⚡ Recommended Python, R, Power BI (DAX) & SQL Scripts for Your Ask", expanded=True):
-        sc_t1, sc_t2, sc_t3, sc_t4 = st.tabs(["Python", "R", "Power BI (DAX)", "SQL"])
-        with sc_t1:
-            st.code(chat_scripts["Python"], language="python")
-            st.download_button(
-                "Download Python (.py)",
-                data=chat_scripts["Python"].encode("utf-8"),
-                file_name=f"{selected_table}_marec_analysis.py",
-                mime="text/x-python",
-                key=f"dl_ai_py_{sig}",
-            )
-        with sc_t2:
-            st.code(chat_scripts["R"], language="r")
-            st.download_button(
-                "Download R (.R)",
-                data=chat_scripts["R"].encode("utf-8"),
-                file_name=f"{selected_table}_marec_analysis.R",
-                mime="text/plain",
-                key=f"dl_ai_r_{sig}",
-            )
-        with sc_t3:
-            st.code(chat_scripts["Power BI (DAX)"], language="dax")
-            st.download_button(
-                "Download Power BI DAX (.txt)",
-                data=chat_scripts["Power BI (DAX)"].encode("utf-8"),
-                file_name=f"{selected_table}_marec_dax.txt",
-                mime="text/plain",
-                key=f"dl_ai_dax_{sig}",
-            )
-        with sc_t4:
-            st.code(chat_scripts["SQL"], language="sql")
-            st.download_button(
-                "Download SQL (.sql)",
-                data=chat_scripts["SQL"].encode("utf-8"),
-                file_name=f"{selected_table}_marec_query.sql",
-                mime="application/sql",
-                key=f"dl_ai_sql_{sig}",
-            )
-
-    ctx_summary = (
-        f"MAREC Insights Context | Table: {selected_table} | Dataset: {c_ds_choice} | "
-        f"Lens: {chat_approach} | Phase: {phase_focus} | Owner: {decision_owner} | Ask: {user_ask_input}\n"
-        f"Rows: {len(active_ins_df)} | Columns: {', '.join(map(str, active_ins_df.columns))}\n"
-        f"Sample CSV:\n{active_ins_df.head(8).to_csv(index=False)}"
-    )
-
-    ep_c1, ep_c2, ep_c3 = st.columns(3)
-    b_url = ep_c1.text_input("OpenAI-compatible Base URL", value="https://api.openai.com/v1", key="cb_url")
-    b_key = ep_c2.text_input("API Key (optional)", value="", type="password", key="cb_key")
-    b_mod = ep_c3.text_input("Model", value="gpt-4o-mini", key="cb_mod")
-
-    if "studio_chat_msgs" not in st.session_state:
-        st.session_state["studio_chat_msgs"] = [
-            {
-                "role": "assistant",
-                "content": (
-                    "Ask a question across **HR Analytics** (what is happening), **People Analytics** (why), "
-                    "**Data Science**, or **Management Consulting** (turning findings into a decision)—and get "
-                    "tailored **Python**, **R**, **Power BI (DAX)**, and **SQL** scripts."
-                ),
-            }
-        ]
-
-    for m in st.session_state["studio_chat_msgs"]:
-        with st.chat_message(m["role"]):
-            st.markdown(m["content"])
-
-    u_msg = st.chat_input("Ask about any phase, hypothesis, fairness check, or request Python/R/Power BI/SQL scripts...")
-    if u_msg:
-        st.session_state["studio_chat_msgs"].append({"role": "user", "content": u_msg})
-        with st.chat_message("user"):
-            st.markdown(u_msg)
-
-        if b_key.strip() or ("localhost" in b_url or "127.0.0.1" in b_url):
-            try:
-                system_guide = (
-                    f"{ctx_summary}\n\n"
-                    "Follow the MAREC Insights 5-Phase Engagement methodology: HR Analytics measures what is happening, "
-                    "People Analytics explains why (hypothesis testing, signal vs noise, fairness checks, accuracy/drift with human approval), "
-                    "and Management Consulting turns both into a decision (PESTEL, SWOT, Porter's Five Forces, VRIN, BCG Matrix, Blue Ocean, RICE). "
-                    "Provide runnable Python, R, Power BI DAX, and SQL code tailored to the user's ask."
-                )
-                msgs = [{"role": "system", "content": system_guide}] + st.session_state["studio_chat_msgs"]
-                reply = _call_openai_chat(b_url, b_key, b_mod, msgs)
-            except Exception as err:
-                reply = (
-                    f"Endpoint fallback ({err}).\n\n"
-                    + build_chat_guidance_with_code(
-                        prompt=u_msg,
-                        approach=chat_approach,
-                        phase_focus=phase_focus,
-                        user_ask=user_ask_input,
-                        df=active_ins_df,
-                        table_name=selected_table,
-                        sql_prefix=sql_prefix,
-                        dataset_label=c_ds_choice,
-                        num_col=active_metric,
-                        cat_col=active_segment,
-                    )
-                )
-        else:
-            reply = build_chat_guidance_with_code(
-                prompt=u_msg,
-                approach=chat_approach,
-                phase_focus=phase_focus,
-                user_ask=user_ask_input,
-                df=active_ins_df,
-                table_name=selected_table,
-                sql_prefix=sql_prefix,
-                dataset_label=c_ds_choice,
-                num_col=active_metric,
-                cat_col=active_segment,
-            )
-
-        st.session_state["studio_chat_msgs"].append({"role": "assistant", "content": reply})
-        with st.chat_message("assistant"):
-            st.markdown(reply)
