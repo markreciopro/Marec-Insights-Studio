@@ -90,6 +90,13 @@ st.markdown(
         margin-top: 0.35rem;
         font-weight: 600;
     }
+    .marec-footer {
+        color: #94A3B8;
+        font-size: 0.85rem;
+        margin-top: 1.5rem;
+        padding-top: 0.75rem;
+        border-top: 1px solid #1E3A6E;
+    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -185,7 +192,7 @@ def _sample_revenue_management() -> pd.DataFrame:
         "Peak convention weekend; strong banquet upsell | Status: Verified",
         "Midweek leisure pace; housekeeping overtime flagged | Status: Review",
         "Group block pickup steady; ADR holds above forecast | Status: Verified",
-        "Unstructured shift note: banquet labor variance observed | Status: Action",
+        "Shift note: banquet labor variance observed | Status: Action",
     ]
     df = pd.DataFrame(
         {
@@ -405,9 +412,9 @@ def generate_dev_artifacts(
     safe_cat = cat_col or (columns[0] if columns else "segment")
     cols_preview = ", ".join(columns[:8]) if columns else "*"
 
-    prompt_spec = (
+    schema_brief = (
         f"Dataset table: `{safe_table}` | Noise level: {noise_pct:.0f}% | Key columns: {cols_preview}. "
-        f"Analyze `{safe_num}` grouped by `{safe_cat}` across HR Analytics, People Analytics, "
+        f"Evaluates `{safe_num}` across `{safe_cat}` across HR Analytics, People Analytics, "
         f"and Management Consulting (PESTEL, SWOT, Porter's Five Forces, VRIN, BCG, Blue Ocean, RICE)."
     )
 
@@ -475,7 +482,7 @@ DIVIDE(
 """
 
     return {
-        "Schema Brief": prompt_spec,
+        "Schema Brief": schema_brief,
         "Python": python_code,
         "R": r_code,
         "PostgreSQL DDL": pg_ddl,
@@ -567,7 +574,7 @@ def build_five_phase_execution_pack(
     phase_2_df = pd.DataFrame(
         [
             {"Framework": "PESTEL", "DS & BI Tools": "Python + Power BI / Tableau", "Focus": "Political, Economic, Social, Tech, Environmental, Legal", "Diagnostic Note": f"[{dataset_label}] Govern PII/noise ({noise_pct:.0f}% fuzzing), labor/operating cost pressure, and repeatable ETL automation."},
-            {"Framework": "SWOT", "DS & BI Tools": "Python + Tableau", "Focus": "Strengths, Weaknesses, Opportunities, Threats", "Diagnostic Note": f"[{dataset_label}] Strength: clean multi-tab audit; Weakness: manual handoffs; Opportunity: cross-segment balancing; Threat: unmasked AI leaks."},
+            {"Framework": "SWOT", "DS & BI Tools": "Python + Tableau", "Focus": "Strengths, Weaknesses, Opportunities, Threats", "Diagnostic Note": f"[{dataset_label}] Strength: clean multi-tab audit; Weakness: manual handoffs; Opportunity: cross-segment balancing; Threat: unmasked leaks."},
             {"Framework": "Porter's Five Forces", "DS & BI Tools": "Power BI + R Programming", "Focus": "Competitive & Operational Leverage", "Diagnostic Note": f"[{dataset_label}] Strengthen bargaining leverage and switching resilience through standardized BI/SQL & workforce intelligence."},
         ]
     )
@@ -685,11 +692,11 @@ with st.sidebar:
             st.markdown(f"**{p['phase_num']}. {p['title']}**")
             st.caption(f"• HR: {p['hr_analytics']}\n• People: {p['people_analytics']}\n• Consulting: {p['consulting']}\n• Tools: {p['tools']}")
 
-st.title("🛡️ MAREC Insights — Enterprise ETL, PDF & Decision Studio")
+st.title("MAREC Insights — Enterprise ETL, PDF & Decision Studio")
 st.markdown(
     """
     <div class="marec-banner">
-        <div class="marec-kicker">How an engagement works · Revenue up, labor down. This is the goal.</div>
+        <div class="marec-kicker">Revenue up, labor down. This is the goal.</div>
         <p class="marec-sub">
             <strong>HR analytics</strong> measures what is happening, <strong>people analytics</strong> explains why,
             and <strong>management consulting</strong> turns both into a decision. Every phase uses all three—backed by
@@ -907,3 +914,8 @@ with tab_p45:
     st.dataframe(exec_pack["phase_4_df"], use_container_width=True, hide_index=True)
     st.markdown("### Phase 5: Act & Monitor (Scorecard, Accuracy/Drift & Human Approval)")
     st.dataframe(exec_pack["phase_5_df"], use_container_width=True, hide_index=True)
+
+st.markdown(
+    '<div class="marec-footer">MAREC Insights · Founded by Mark Anthony Recio</div>',
+    unsafe_allow_html=True,
+)
