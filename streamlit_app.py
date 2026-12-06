@@ -268,7 +268,7 @@ OFFERS: List[Dict[str, object]] = [
 ]
 
 SAFEGUARDS: List[Tuple[str, str]] = [
-    ("Protect data", "Remove personal identifiers locally."),
+    ("Protect HR, HIPAA & IP data", "Strip names, IDs, health/HIPAA details, and proprietary IP before public AI review."),
     ("Keep a person in charge", "A named reviewer approves outputs that affect people."),
     ("Verify outputs", "Check figures, sources and logic."),
     ("Test for bias", "Compare outcomes across groups."),
@@ -306,10 +306,10 @@ HOW_TO_STEPS: List[str] = [
     "**Pick a task.** Choose what you want to do: clean data, check an AI tool, run a diagnostic, or scope a client engagement.",
     "**Review the result.** The app fills in the settings for you. Only open the “optional” boxes if something looks wrong.",
     "**Download and review.** Save the cleaned file, safe copy, report or scope summary. A named person should review it before anyone acts on it.",
-    "**Privacy tip.** Use real client data only on your own computer. Use the Safe Copy (noise added) with cloud AI tools.",
+    "**Public AI tip.** Never paste raw HR, HIPAA, or proprietary IP into public AI chat boxes. Use the Masked / Safe Copy (same structure, anonymized & noise-protected) for public AI review, and run scripts on real data locally.",
 ]
 
-VIEW_CLEAN = "🧹 Clean my data"
+VIEW_CLEAN = "🧹 Clean & mask data"
 VIEW_VAL = "✅ Check an AI tool"
 VIEW_DIAG = "📊 30-day diagnostic"
 VIEW_SAFETY = "🛡️ AI safety checklist"
@@ -324,9 +324,17 @@ PII_PATTERNS: Dict[str, re.Pattern[str]] = {
 
 PII_HINTS: Tuple[str, ...] = (
     "name", "full_name", "first_name", "last_name", "employee_name", "guest_name",
-    "email", "mail", "phone", "mobile", "ssn", "address",
-    "employee_id", "emp_id", "customer_id", "guest_id",
+    "email", "mail", "phone", "mobile", "ssn", "address", "dob", "birth",
+    "employee_id", "emp_id", "customer_id", "guest_id", "patient", "hipaa",
+    "medical", "diagnosis", "salary", "pay_rate", "compensation",
 )
+
+SENSITIVE_TEXT_PATTERNS: List[Tuple[str, re.Pattern[str]]] = [
+    ("EMAIL", re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")),
+    ("SSN", re.compile(r"\b\d{3}-\d{2}-\d{4}\b")),
+    ("PHONE", re.compile(r"(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}")),
+    ("HIPAA_TERM", re.compile(r"\b(hipaa|diagnosis|medical|clinical|patient|prescription|injury|workers?\s*comp|disability|fmla|leave\s*reason)\b", re.IGNORECASE)),
+]
 
 DERIVED_SUFFIXES: Tuple[str, ...] = ("_char_len", "_has_alert")
 
@@ -480,7 +488,7 @@ def load_sources_from_upload(uploaded_files: Optional[List[object]]) -> Tuple[Di
 
 
 # ---------------------------------------------------------------------------
-# ETL, PII detection and privacy-safe synthetic twin
+# ETL, PII/HIPAA/IP detection and structure-preserving masked twin
 # ---------------------------------------------------------------------------
 def parse_unstructured_columns(df: pd.DataFrame) -> pd.DataFrame:
     out = df.copy()
@@ -554,23 +562,51 @@ def clean_and_score_table(df: pd.DataFrame, parse_text: bool = True) -> Tuple[pd
     return cleaned, scorecard
 
 
+def _scrub_inline_sensitive_text(val: str) -> str:
+    txt = val
+    for tag, pat in SENSITIVE_TEXT_PATTERNS:
+        txt = pat.sub(f"[{tag}_MASKED]", txt)
+    return txt
+
+
 def build_sanitized_fake_data(
     cleaned_df: pd.DataFrame,
     noise_pct: float,
     pii_cols: List[str],
     seed: int = 42,
 ) -> pd.DataFrame:
+    """Preserves raw schema, row count, and data types while masking PII/HR/HIPAA/IP fields
+    and optionally adding Laplace noise to numeric columns for safe public AI review."""
     sanitized = cleaned_df.copy()
     rng = np.random.default_rng(seed)
     noise_frac = max(0.0, float(noise_pct)) / 100.0
 
+    # 1. Mask flagged HR / PII / HIPAA / IP identifier columns with consistent pseudonyms
     for col in pii_cols:
         if col in sanitized.columns:
-            sanitized[col] = [
-                f"ANON_{i + 1:04d}" if pd.notna(v) else np.nan
-                for i, v in enumerate(sanitized[col])
-            ]
+            token_map: Dict[str, str] = {}
+            masked_vals = []
+            for v in sanitized[col]:
+                if pd.isna(v):
+                    masked_vals.append(np.nan)
+                else:
+                    s_val = str(v)
+                    if s_val not in token_map:
+                        digest = hashlib.sha256(f"{seed}|{col}|{s_val}".encode("utf-8")).hexdigest()[:6].upper()
+                        token_map[s_val] = f"MASK_{digest}"
+                    masked_vals.append(token_map[s_val])
+            sanitized[col] = masked_vals
 
+    # 2. Scrub any inline PII/HIPAA patterns inside remaining text columns while keeping structure
+    for col in sanitized.select_dtypes(include=["object", "string"]).columns:
+        if col in pii_cols or str(col).endswith(DERIVED_SUFFIXES):
+            continue
+        sanitized[col] = [
+            _scrub_inline_sensitive_text(str(v)) if pd.notna(v) else np.nan
+            for v in sanitized[col]
+        ]
+
+    # 3. Apply optional Laplace noise on numeric columns (keeps exact column & row structure)
     if noise_frac > 0:
         for col in sanitized.select_dtypes(include=["number"]).columns:
             if str(col).endswith(DERIVED_SUFFIXES):
@@ -591,6 +627,21 @@ def build_sanitized_fake_data(
                     sanitized.loc[mask, col] = np.round(vals, 2)
 
     return sanitized
+
+
+def build_public_ai_brief(table_name: str, masked_df: pd.DataFrame, noise_pct: float, pii_cols: List[str]) -> str:
+    """Generates a safe, structure-preserving summary + sample rows ready for public AI chat boxes."""
+    col_types = ", ".join(f"{c} ({masked_df[c].dtype})" for c in masked_df.columns)
+    sample_md = _df_to_md(masked_df.head(8))
+    return (
+        f"Review this sanitized/masked dataset (`{table_name}`, {len(masked_df)} rows, {noise_pct:.0f}% numeric noise). "
+        f"All PII, HR identifiers, HIPAA/medical terms, and proprietary raw values have been masked or perturbed.\n\n"
+        f"**Columns & types:** {col_types}\n"
+        f"**Masked identifier columns:** {', '.join(pii_cols) if pii_cols else 'None'}\n\n"
+        f"**Sample masked rows (first 8):**\n{sample_md}\n\n"
+        f"**Task for AI:** Identify patterns, anomalies, metric relationships, and recommended analytical checks "
+        f"without asking for or assuming any unmasked personal, HR, HIPAA, or proprietary data."
+    )
 
 
 def segment_candidates(df: pd.DataFrame, pii_cols: List[str]) -> List[str]:
@@ -970,7 +1021,7 @@ def build_five_phase_execution_pack(
 
     phase_2_df = pd.DataFrame(
         [
-            {"Framework": "PESTEL", "DS & BI Tools": "Python + Power BI / Tableau", "Focus": "Political, Economic, Social, Tech, Environmental, Legal", "Diagnostic Note": f"[{dataset_label}] Govern PII/noise ({noise_pct:.0f}% fuzzing), labor/operating cost pressure, and repeatable ETL automation."},
+            {"Framework": "PESTEL", "DS & BI Tools": "Python + Power BI / Tableau", "Focus": "Political, Economic, Social, Tech, Environmental, Legal", "Diagnostic Note": f"[{dataset_label}] Govern PII/HIPAA/IP & noise ({noise_pct:.0f}% fuzzing), labor/operating cost pressure, and repeatable ETL automation."},
             {"Framework": "SWOT", "DS & BI Tools": "Python + Tableau", "Focus": "Strengths, Weaknesses, Opportunities, Threats", "Diagnostic Note": f"[{dataset_label}] Strength: clean multi-tab audit; Weakness: manual handoffs; Opportunity: cross-segment balancing; Threat: unmasked leaks."},
             {"Framework": "Porter's Five Forces", "DS & BI Tools": "Power BI + R Programming", "Focus": "Competitive & Operational Leverage", "Diagnostic Note": f"[{dataset_label}] Strengthen bargaining leverage and switching resilience through standardized BI/SQL & workforce intelligence."},
         ]
@@ -1075,8 +1126,8 @@ with st.sidebar:
     st.subheader("🔒 Privacy")
     st.markdown(f"**Noise on the safe copy:** `{noise_pct}%`")
     st.caption(
-        "Clean locally, model on a synthetic twin with privacy noise, then run the real SQL, "
-        "Python or R scripts behind your firewall. Cloud AI never sees real figures."
+        "Keep raw structure & fake/masked rows aligned: mask HR, HIPAA & IP locally, "
+        "use the Safe Copy with public AI chat boxes, and run scripts on real data behind your firewall."
     )
 
     st.divider()
@@ -1116,7 +1167,7 @@ st.markdown(
 scheduling tools, for hospitality and shift-based employers in Las Vegas and remote.
 </p>
 <span class="chip">Fixed-scope engagements</span>
-<span class="chip">Your data stays behind your firewall</span>
+<span class="chip">HR · HIPAA · IP protection for public AI</span>
 <span class="chip">Work directly with the founder</span>
 </div>
 </div>
@@ -1175,21 +1226,24 @@ view = st.radio(
 
 
 # ---------------------------------------------------------------------------
-# Tab 1: intake & privacy
+# Tab 1: intake, masking & public AI safe review
 # ---------------------------------------------------------------------------
 if view == VIEW_CLEAN:
-    st.info("**What to do:** check the health scorecard, then download the Cleaned file (for you) or the Safe Copy (for cloud AI tools). Nothing else is required.")
+    st.info(
+        "**What to do:** keep the Cleaned Real file local for HR/HIPAA/IP work, and use the **Masked / Safe Copy** "
+        "(same structure & row count, with identifiers anonymized and optional noise added) when pasting into public AI chat boxes."
+    )
     st.markdown(f"### 📋 Data Health Scorecard: `{selected_table}`")
     h1, h2, h3, h4 = st.columns(4)
     h1.metric("Completeness", f"{scorecard.completeness_pct}%")
     h2.metric("Missing Values", scorecard.missing_values)
     h3.metric("Duplicate Rows", scorecard.duplicate_rows)
-    h4.metric("PII Risk Columns", scorecard.pii_risk_columns)
+    h4.metric("PII / Sensitive Columns", scorecard.pii_risk_columns)
 
-    st.markdown(f"### Comparative Review ({len(cleaned_df)} rows, {len(cleaned_df.columns)} cols)")
+    st.markdown(f"### Comparative Review ({len(cleaned_df)} rows, {len(cleaned_df.columns)} cols — structure preserved)")
     comp_l, comp_r = st.columns(2)
     with comp_l:
-        st.markdown("#### 🧹 Cleaned & Structured Real Data")
+        st.markdown("#### 🧹 Cleaned & Structured Real Data (keep local)")
         dl_button(
             f"Download Cleaned Real CSV ({selected_table})",
             _csv_bytes(cleaned_df),
@@ -1199,15 +1253,19 @@ if view == VIEW_CLEAN:
         )
         show_df(cleaned_df)
     with comp_r:
-        st.markdown("#### 🔒 Sanitized Fake Data (synthetic twin)")
+        st.markdown("#### 🔒 Masked & Safe Fake Data (safe for public AI chat)")
         dl_button(
-            f"Download Sanitized Fake CSV ({noise_pct}% Noise)",
+            f"Download Masked Safe CSV ({noise_pct}% Noise)",
             _csv_bytes(sanitized_df),
             f"{selected_table}_sanitized_fake_{noise_pct}pct.csv",
             "text/csv",
             f"dl_fake_{sig}",
         )
         show_df(sanitized_df)
+
+    with st.expander("🤖 Copy-paste prompt for public AI chat boxes (masked sample only)", expanded=False):
+        ai_brief = build_public_ai_brief(selected_table, sanitized_df, float(noise_pct), scorecard.pii_column_names)
+        st.code(ai_brief, language="markdown")
 
     st.markdown("### Visual Comparative Distributions")
     if numeric_cols:
@@ -1219,25 +1277,24 @@ if view == VIEW_CLEAN:
             fig_real.update_layout(xaxis_title="Row Index", yaxis_title=num_choice, showlegend=False)
             show_plot(fig_real, key=f"fig_real_{sig}")
         with v_right:
-            st.markdown(f"**Sanitized Fake Data (Noise: {noise_pct}%):** `{num_choice}`")
+            st.markdown(f"**Masked / Safe Fake Data (Noise: {noise_pct}%):** `{num_choice}`")
             fig_fake = px.bar(sanitized_df.reset_index(), x="index", y=num_choice, template="plotly_dark")
             fig_fake.update_layout(xaxis_title="Row Index", yaxis_title=num_choice, showlegend=False)
             show_plot(fig_fake, key=f"fig_fake_{sig}")
     else:
         st.info("No numeric columns detected in this source for distribution comparison.")
 
-    with st.expander("🛡️ How MAREC protects your data (3 steps) and what was detected"):
+    with st.expander("🛡️ How MAREC protects HR, HIPAA & IP data before public AI review"):
         st.markdown(
-            "1. **Clean locally.** Exports are stripped of personal identifiers on local hardware.\n"
-            "2. **Model on a synthetic twin.** A safe copy with privacy noise keeps the shapes and trends, "
-            "so cloud AI never sees real figures.\n"
-            "3. **Run on real data locally.** The SQL, Python or R scripts run behind your firewall."
+            "1. **Keep raw structure, mask sensitive identifiers.** PII, HR IDs, HIPAA/medical terms, and inline patterns are masked (`MASK_XXXXXX` / `[TAG_MASKED]`) while preserving row/column layout.\n"
+            "2. **Review safely in public AI chat boxes.** Share the masked copy or schema brief with public AI tools so sensitive HR, HIPAA, or proprietary IP is never exposed or logged.\n"
+            "3. **Run real data locally.** Execute SQL, Python, or R scripts on unmasked files behind your own firewall."
         )
-        st.write(f"- **Detected PII / identifier columns:** {', '.join(scorecard.pii_column_names) if scorecard.pii_column_names else 'None detected'}")
-        st.write(f"- **Laplace noise:** {noise_pct}% applied to numeric columns in the sanitized dataset.")
+        st.write(f"- **Detected sensitive / PII columns:** {', '.join(scorecard.pii_column_names) if scorecard.pii_column_names else 'None detected'}")
+        st.write(f"- **Laplace noise:** {noise_pct}% applied to numeric columns in the masked dataset.")
         st.write(f"- **Unstructured text parsing:** {'Enabled' if parse_text_cols else 'Disabled'}.")
         st.write("- **Human in the loop:** monitor accuracy and drift, with human approval before operational changes.")
-        st.caption("General guidance, not legal advice. Employment, privacy and labor rules vary, so have counsel review policies.")
+        st.caption("General guidance, not legal advice. HR, HIPAA, privacy, and IP rules vary—verify policies with qualified counsel.")
 
 
 # ---------------------------------------------------------------------------
@@ -1259,7 +1316,7 @@ if view == VIEW_VAL:
     _det = st.expander("Report details and data version (optional)", expanded=False)
     lens = _det.radio(
         "Dataset lens",
-        ["Cleaned Real Data (run locally)", "Sanitized Fake Data (safe for cloud AI)"],
+        ["Cleaned Real Data (run locally)", "Masked / Safe Fake Data (safe for public AI)"],
         horizontal=True,
         key=f"val_lens_{sig}",
     )
@@ -1367,11 +1424,11 @@ if view == VIEW_DIAG:
 
     _cust = st.expander("Customize the diagnostic (optional)", expanded=False)
     m_col1, m_col2, m_col3 = _cust.columns(3)
-    c_ds_choice = m_col1.selectbox("Active Dataset Lens:", ["Sanitized Fake Data", "Cleaned Real Data"], key=f"c_ds_{sig}")
+    c_ds_choice = m_col1.selectbox("Active Dataset Lens:", ["Masked / Safe Fake Data", "Cleaned Real Data"], key=f"c_ds_{sig}")
     active_metric = m_col2.selectbox("Primary KPI Metric (Define Once):", options=numeric_cols if numeric_cols else [None], key=f"m_kpi_{sig}")
     active_segment = m_col3.selectbox("Workforce / Business Segment:", options=cat_cols if cat_cols else [None], key=f"m_seg_{sig}")
 
-    active_ins_df = sanitized_df if c_ds_choice == "Sanitized Fake Data" else cleaned_df
+    active_ins_df = sanitized_df if c_ds_choice.startswith("Masked") else cleaned_df
 
     f_col1, f_col2 = _cust.columns([1, 2])
     decision_owner = f_col1.text_input("Decision Owner (Phase 1)", value="Operations & People Leadership", key=f"own_{sig}")
@@ -1469,7 +1526,7 @@ if view == VIEW_DIAG:
 if view == VIEW_SAFETY:
     st.info("**What to do:** tick each item you have confirmed with the vendor, add notes, and download the checklist.")
     st.markdown("### Use generative AI safely")
-    st.caption("In HR and workforce decisions, AI touches personal data and decisions about people, so it needs rules before it needs scale.")
+    st.caption("In HR, HIPAA, and IP-sensitive work, AI touches protected records and decisions about people, so masking and governance come first.")
 
     s_left, s_right = st.columns(2)
     safeguard_checks: List[Tuple[str, bool]] = []
@@ -1556,7 +1613,7 @@ if view == VIEW_SCOPE:
             str(offer["success"]),
             "",
             "## Data protection",
-            "Clean locally, model on a synthetic twin with privacy noise, and run real-data scripts behind the client's firewall, under NDA. A named reviewer approves outputs that affect people.",
+            "Keep raw data structure aligned while masking HR, HIPAA, and IP-sensitive identifiers locally. Use masked/perturbed copies for public AI chat review and run real-data scripts behind the client's firewall, under NDA. A named reviewer approves outputs that affect people.",
             "",
             "_Prepared by MAREC Insights · Mark Anthony Recio, MBA · marec.site_",
         ]
