@@ -6,7 +6,7 @@ import pandas as pd
 
 def _dataset_stats(df: pd.DataFrame, num_col: Optional[str], cat_col: Optional[str]) -> Dict[str, object]:
     rows_n = len(df)
-    missing_pct = round(float(df.isna().mean().mean() * 100), 1) if rows_n else 0.0
+    missing_pct = round(float(df.isna().mean().mean() * 100), 1) if rows_n and len(df.columns) else 0.0
     top_seg = "N/A"
     bot_seg = "N/A"
     top_mean = 0.0
@@ -18,10 +18,13 @@ def _dataset_stats(df: pd.DataFrame, num_col: Optional[str], cat_col: Optional[s
         s = pd.to_numeric(df[num_col], errors="coerce").dropna()
         if not s.empty:
             overall_mean = round(float(s.mean()), 2)
-            overall_std = round(float(s.std(ddof=1)), 2) if len(s) > 1 else 0.0
+            std_val = s.std(ddof=1) if len(s) > 1 else 0.0
+            overall_std = round(float(std_val), 2) if pd.notna(std_val) else 0.0
 
     if cat_col and num_col and cat_col in df.columns and num_col in df.columns:
-        grp = df.groupby(cat_col, dropna=False)[num_col].mean().sort_values(ascending=False)
+        temp = df[[cat_col, num_col]].copy()
+        temp[num_col] = pd.to_numeric(temp[num_col], errors="coerce")
+        grp = temp.groupby(cat_col, dropna=False)[num_col].mean().dropna().sort_values(ascending=False)
         if not grp.empty:
             top_seg = str(grp.index[0])
             top_mean = round(float(grp.iloc[0]), 2)
@@ -49,11 +52,6 @@ def extract_discipline_insights(
     cat_col: Optional[str],
     is_masked: bool,
 ) -> Dict[str, List[Dict[str, str]]]:
-    """
-    Generate structured insights and recommendations tailored to the active dataset
-    (Cleaned Raw vs. Masked) across Management Consulting (PEST, RICE, BCG, Blue Ocean),
-    People Analytics, and Data Science.
-    """
     st_info = _dataset_stats(active_df, num_col, cat_col)
     metric_label = num_col or "selected metric"
     seg_label = cat_col or "segment"
@@ -67,20 +65,20 @@ def extract_discipline_insights(
         {
             "Active Dataset": dataset_label,
             "Framework": "PEST",
-            "Insight": f"[{dataset_label}] {st_info['rows']} rows × {st_info['cols']} cols ({st_info['missing_pct']}% missing) under evolving wage, scheduling, and data-privacy expectations.",
+            "Insight": f"[{dataset_label}] {st_info['rows']} rows x {st_info['cols']} cols ({st_info['missing_pct']}% missing) under evolving wage, scheduling, and data-privacy expectations.",
             "Recommended Next Step": handling_rule,
         },
         {
             "Active Dataset": dataset_label,
             "Framework": "RICE",
             "Insight": f"[{dataset_label}] {len(pii_cols)} PII/ID column(s) tracked; '{st_info['top_seg']}' leads '{metric_label}' at {st_info['top_mean']} vs. '{st_info['bot_seg']}' at {st_info['bot_mean']}.",
-            "Recommended Next Step": "Rank operational fixes by (Reach × Impact × Confidence) / Effort so quick-win schedule/process improvements ship first.",
+            "Recommended Next Step": "Rank operational fixes by (Reach x Impact x Confidence) / Effort so quick-win schedule/process improvements ship first.",
         },
         {
             "Active Dataset": dataset_label,
             "Framework": "BCG Matrix",
             "Insight": f"[{dataset_label}] '{seg_label}' spread runs from {st_info['bot_mean']} ('{st_info['bot_seg']}') to {st_info['top_mean']} ('{st_info['top_seg']}').",
-            "Recommended Next Step": "Protect high-return 'Cash Cows', resource high-growth 'Stars', pilot 'Question Marks', and trim 'Dogs'.",
+            "Recommended Next Step": "Protect high-return Cash Cows, resource high-growth Stars, pilot Question Marks, and trim Dogs.",
         },
         {
             "Active Dataset": dataset_label,
@@ -141,12 +139,6 @@ def generate_runnable_scripts(
     num_col: Optional[str],
     cat_col: Optional[str],
 ) -> Dict[str, str]:
-    """
-    Generate executable code scripts for:
-      - 'Cleaned Raw CSV' -> marec_insights_cleaned_raw.csv
-      - 'Masked CSV' -> marec_insights_masked_dataset.csv
-      - 'Both CSVs Together' -> both files
-    """
     safe_num = num_col or "overtime_hours"
     safe_cat = cat_col or "department"
     pii_py = repr(pii_cols)

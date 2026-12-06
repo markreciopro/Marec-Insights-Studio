@@ -68,6 +68,7 @@ def clean_dataframe(
 ) -> Tuple[pd.DataFrame, int]:
     """Clean whitespace, normalize missing tokens, and optionally deduplicate rows."""
     cleaned = df.copy()
+    cleaned.columns = [str(c).strip() for c in cleaned.columns]
     initial_rows = len(cleaned)
 
     if standardize_nulls:
@@ -118,12 +119,15 @@ def pseudonymize_dataframe(
     out = df.copy()
     crosswalk_rows: List[Dict[str, str]] = []
     processed_cols: List[str] = []
+    safe_salt = salt if salt else "marec-default-session-salt"
+    safe_prefix = prefix.strip() if prefix and prefix.strip() else "MRC"
 
     for col in pii_columns:
         if col not in out.columns:
             continue
         processed_cols.append(col)
-        col_prefix = f"{prefix}_{re.sub(r'[^A-Za-z0-9]', '', str(col)).upper()[:6]}"
+        col_slug = re.sub(r"[^A-Za-z0-9]", "", str(col)).upper()[:6] or "COL"
+        col_prefix = f"{safe_prefix}_{col_slug}"
 
         def _transform_cell(val: object) -> object:
             if pd.isna(val):
@@ -131,7 +135,7 @@ def pseudonymize_dataframe(
             raw_str = str(val).strip()
             if not raw_str:
                 return val
-            token = _mask_value(raw_str, mode=mode, salt=salt, prefix=col_prefix)
+            token = _mask_value(raw_str, mode=mode, salt=safe_salt, prefix=col_prefix)
             if mode == "Pseudonymize (HMAC Token)":
                 crosswalk_rows.append(
                     {
@@ -155,7 +159,10 @@ def pseudonymize_dataframe(
 def reidentify_dataframe(df: pd.DataFrame, crosswalk_df: pd.DataFrame) -> pd.DataFrame:
     """Restore original values using a provided crosswalk table."""
     restored = df.copy()
-    if crosswalk_df.empty:
+    if crosswalk_df is None or crosswalk_df.empty:
+        return restored
+    required_cols = {"column_name", "token", "original_value"}
+    if not required_cols.issubset(set(crosswalk_df.columns)):
         return restored
 
     lookup: Dict[Tuple[str, str], str] = {
