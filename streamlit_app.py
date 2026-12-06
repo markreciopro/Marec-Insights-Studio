@@ -3,8 +3,11 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+import json
+import os
 import re
 from dataclasses import dataclass, field
+from datetime import date
 from functools import lru_cache
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -14,6 +17,18 @@ import numpy as np
 import pandas as pd
 import plotly.express as px
 import streamlit as st
+
+try:
+    import gspread
+    from google.oauth2.service_account import Credentials
+except Exception:
+    gspread = None
+    Credentials = None
+
+try:
+    from fpdf import FPDF
+except Exception:
+    FPDF = None
 
 try:
     from pypdf import PdfReader
@@ -38,6 +53,8 @@ LOGO_URL = (
 SITE_URL = "https://marec.site"
 LINKEDIN_URL = "https://www.linkedin.com/in/marecio/"
 GUIDE_URL = "https://raw.githubusercontent.com/markreciopro/marec_insights/main/docs/app.pdf"
+FOUNDER_NAME = "Mark Anthony Recio, MBA"
+FOUNDER_ROLE = "Founder & Principal Consultant"
 CONTACT_EMAIL = "mark.recio@marec.site"
 CONTACT_PHONE = "(702) 763-2573"
 
@@ -185,6 +202,97 @@ def dl_button(label: str, data, file_name: str, mime: str, key: str) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Google Sheets export helper (service account via secrets or local file)
+# ---------------------------------------------------------------------------
+def _load_gcp_service_account_info() -> Optional[dict]:
+    try:
+        if "gcp_service_account" in st.secrets:
+            sec = st.secrets["gcp_service_account"]
+            return dict(sec) if not isinstance(sec, str) else json.loads(sec)
+    except Exception:
+        pass
+
+    candidate_paths = [
+        APP_DIR / "gcp_service_account.json",
+        APP_DIR / ".streamlit" / "gcp_service_account.json",
+    ]
+    env_path = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS", "").strip()
+    if env_path:
+        candidate_paths.insert(0, Path(env_path))
+
+    for p in candidate_paths:
+        if p.exists():
+            try:
+                return json.loads(p.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+    return None
+
+
+def export_dataframe_to_google_sheet(
+    df: pd.DataFrame,
+    sheet_title: str,
+    folder_id: Optional[str] = None,
+) -> Tuple[bool, str, Optional[str]]:
+    """Creates a Google Sheet and writes `df` into it. Returns (ok, message, url)."""
+    if gspread is None or Credentials is None:
+        return (
+            False,
+            "Install `gspread` and `google-auth` (`pip install gspread google-auth`) to enable Google Sheets export.",
+            None,
+        )
+
+    sa_info = _load_gcp_service_account_info()
+    if not sa_info:
+        return (
+            False,
+            "No Google service account credentials found. Add `[gcp_service_account]` to `.streamlit/secrets.toml` "
+            "or place a service account JSON at `gcp_service_account.json` (and share your target Drive folder with the service account email).",
+            None,
+        )
+
+    try:
+        scopes = [
+            "https://www.googleapis.com/auth/spreadsheets",
+            "https://www.googleapis.com/auth/drive",
+        ]
+        creds = Credentials.from_service_account_info(sa_info, scopes=scopes)
+        client = gspread.authorize(creds)
+
+        clean_folder = (folder_id or "").strip() or None
+        spreadsheet = client.create(sheet_title, folder_id=clean_folder)
+        worksheet = spreadsheet.sheet1
+        worksheet.resize(rows=max(len(df) + 2, 10), cols=max(len(df.columns) + 1, 5))
+
+        safe_df = df.copy()
+        for col in safe_df.columns:
+            if pd.api.types.is_datetime64_any_dtype(safe_df[col]):
+                safe_df[col] = safe_df[col].dt.strftime("%Y-%m-%d %H:%M:%S")
+
+        header_row = [str(c) for c in safe_df.columns]
+        data_rows: List[List[object]] = []
+        for _, row in safe_df.iterrows():
+            formatted_row: List[object] = []
+            for v in row:
+                if pd.isna(v):
+                    formatted_row.append("")
+                elif isinstance(v, (np.integer, int)):
+                    formatted_row.append(int(v))
+                elif isinstance(v, (np.floating, float)):
+                    formatted_row.append(0.0 if not np.isfinite(v) else float(v))
+                elif isinstance(v, (np.bool_, bool)):
+                    formatted_row.append(bool(v))
+                else:
+                    formatted_row.append(str(v))
+            data_rows.append(formatted_row)
+
+        worksheet.update(values=[header_row] + data_rows, range_name="A1")
+        return True, f"Created Google Sheet '{sheet_title}' ({len(safe_df)} rows).", spreadsheet.url
+    except Exception as exc:
+        return False, f"Google Sheets export failed: {exc}", None
+
+
+# ---------------------------------------------------------------------------
 # Content mirrored from marec.site
 # ---------------------------------------------------------------------------
 ENGAGEMENT_PHASES: List[Dict[str, str]] = [
@@ -246,6 +354,7 @@ OFFERS: List[Dict[str, object]] = [
         "tag": "Offer 1 · Signature",
         "name": "Independent AI & Workforce Tool Validation",
         "desc": "Tests an automated scheduling, forecasting or HR AI tool on your own data and rules, then returns a go, fix or hold verdict with a monitoring plan.",
+        "duration_weeks": 2,
         "steps": [
             "20-minute call: which tool, and which decision it supports",
             "Data & readiness audit: historical actuals, rules and access",
@@ -258,6 +367,7 @@ OFFERS: List[Dict[str, object]] = [
         "tag": "Offer 2",
         "name": "30-Day People Analytics & Strategy Diagnostic",
         "desc": "Measures where the workforce stands, tests the questions leadership is asking and leaves a ranked action plan (covers engagement phases 1–4).",
+        "duration_weeks": 4,
         "steps": [
             "20-minute alignment call",
             "Data & AI readiness audit",
@@ -270,6 +380,7 @@ OFFERS: List[Dict[str, object]] = [
         "tag": "Offer 3",
         "name": "Quarterly Workforce & Strategy Review",
         "desc": "Refreshed dashboards, a re-check of AI tool accuracy, new questions tested and a leadership readout.",
+        "duration_weeks": 6,
         "steps": [
             "Refresh data and dashboards",
             "Re-check AI tool accuracy and drift",
@@ -281,7 +392,7 @@ OFFERS: List[Dict[str, object]] = [
 ]
 
 SAFEGUARDS: List[Tuple[str, str]] = [
-    ("Protect HR, HIPAA & IP data", "Strip names, IDs, health/HIPAA details, and proprietary IP before public AI review."),
+    ("Protect HR, HIPAA & IP data", "Mask names, IDs, health/HIPAA details, and proprietary IP while keeping numbers intact for public AI review."),
     ("Keep a person in charge", "A named reviewer approves outputs that affect people."),
     ("Verify outputs", "Check figures, sources and logic."),
     ("Test for bias", "Compare outcomes across groups."),
@@ -317,9 +428,9 @@ DATA_SOURCES: List[str] = [
 HOW_TO_STEPS: List[str] = [
     "**Add your data.** Drag in an Excel, CSV or PDF export (payroll, timekeeping, schedules, HRIS). No file? Skip this: sample data is already loaded so you can try everything.",
     "**Pick a task.** Choose what you want to do: clean & mask data, check an AI tool, run a diagnostic, check AI safety, scope an engagement, or view developer code.",
-    "**Review the result.** The app fills in the settings for you. Only open the “optional” boxes if something looks wrong.",
-    "**Download and review.** Save the cleaned file, masked safe copy, report or scope summary. A named person should review it before anyone acts on it.",
-    "**Public AI tip.** Never paste raw HR, HIPAA, or proprietary IP into public AI chat boxes. Use the Masked / Safe Copy (same structure, anonymized & noise-protected) for public AI review, and run scripts on real data locally.",
+    "**Review the result.** Sensitive and private fields are masked while numeric values stay intact (0% noise by default). Only open “optional” boxes if you want custom rules or optional noise.",
+    "**Download or export.** Save the cleaned or masked dataset to CSV or Google Sheets, or download the report / scope & proposal PDF.",
+    "**Public AI tip.** Use the Masked Data copy (sensitive/private data masked, numbers preserved) for public AI chat boxes, and keep unmasked real data local/restricted.",
 ]
 
 VIEW_CLEAN = "🧹 Clean & mask data"
@@ -530,7 +641,7 @@ def load_sources_from_upload(uploaded_files: Optional[List[object]]) -> Tuple[Di
 
 
 # ---------------------------------------------------------------------------
-# ETL, PII/HIPAA/IP detection and structure-preserving masked twin
+# ETL, PII/HIPAA/IP detection and number-preserving masked twin
 # ---------------------------------------------------------------------------
 def parse_unstructured_columns(df: pd.DataFrame) -> pd.DataFrame:
     out = df.copy()
@@ -654,8 +765,8 @@ def build_sanitized_fake_data(
     seed: int = 42,
     extra_patterns: Optional[List[Tuple[str, re.Pattern[str]]]] = None,
 ) -> Tuple[pd.DataFrame, Dict[str, int]]:
-    """Preserves raw schema, row count, and data types while masking PII/HR/HIPAA/IP fields
-    and optionally adding Laplace noise to numeric columns for safe public AI review."""
+    """Masks sensitive/private fields and inline patterns while keeping numbers unchanged
+    unless noise_pct > 0 is explicitly selected."""
     sanitized = cleaned_df.copy()
     rng = np.random.default_rng(seed)
     noise_frac = max(0.0, float(noise_pct)) / 100.0
@@ -709,12 +820,17 @@ def build_sanitized_fake_data(
 
 
 def build_public_ai_brief(table_name: str, masked_df: pd.DataFrame, noise_pct: float, pii_cols: List[str]) -> str:
-    """Generates a safe, structure-preserving summary + sample rows ready for public AI chat boxes."""
+    """Generates a safe, number-preserving masked summary + sample rows ready for public AI chat boxes."""
     col_types = ", ".join(f"{c} ({masked_df[c].dtype})" for c in masked_df.columns)
     sample_md = _df_to_md(masked_df.head(8))
+    noise_note = (
+        "Numeric values are preserved untouched (0% noise)."
+        if noise_pct == 0
+        else f"Numeric noise applied: {noise_pct:.0f}%."
+    )
     return (
-        f"Review this sanitized/masked dataset (`{table_name}`, {len(masked_df)} rows, {noise_pct:.0f}% numeric noise). "
-        f"All PII, HR identifiers, HIPAA/medical terms, and proprietary raw values have been masked or perturbed.\n\n"
+        f"Review this masked dataset (`{table_name}`, {len(masked_df)} rows). "
+        f"Sensitive/private identifiers and inline sensitive patterns have been masked; {noise_note}\n\n"
         f"**Columns & types:** {col_types}\n"
         f"**Masked identifier columns:** {', '.join(pii_cols) if pii_cols else 'None'}\n\n"
         f"**Sample masked rows (first 8):**\n{sample_md}\n\n"
@@ -769,6 +885,232 @@ def _guess(cols: List[str], keys: Tuple[str, ...], default: str = "(none)") -> s
             if k in str(c).lower():
                 return c
     return default
+
+
+# ---------------------------------------------------------------------------
+# Scope & Proposal Plan builder (WBS, Gantt schedule, Markdown & PDF bytes)
+# ---------------------------------------------------------------------------
+def build_wbs_and_gantt(
+    offer: Dict[str, object],
+    decision_text: str,
+    tool_text: str,
+    data_choice: List[str],
+) -> pd.DataFrame:
+    total_wks = int(offer.get("duration_weeks", 4))
+    w1 = max(1, round(total_wks * 0.25))
+    w2 = max(1, round(total_wks * 0.35))
+
+    def _bar(start_w: int, end_w: int, span: int) -> str:
+        cells = []
+        for wk in range(1, span + 1):
+            cells.append("■" if start_w <= wk <= end_w else "·")
+        return " ".join(cells)
+
+    gantt_span = max(total_wks, 4)
+    rows = [
+        {
+            "WBS": "1.0",
+            "Work Package": "Alignment, Scoping & Governance",
+            "Owner": "Founder / Client Sponsor",
+            "Window": f"W1–W{w1}",
+            "Gantt": _bar(1, min(w1, gantt_span), gantt_span),
+            "Key Output": f"Decision & success charter for: {decision_text or 'TBD'}",
+        },
+        {
+            "WBS": "2.0",
+            "Work Package": "Data Intake, Masking & Baseline Audit",
+            "Owner": "MAREC Insights",
+            "Window": f"W{w1}–W{min(w1 + w2, gantt_span)}",
+            "Gantt": _bar(w1, min(w1 + w2, gantt_span), gantt_span),
+            "Key Output": f"Audited & masked copies across {', '.join(data_choice) if data_choice else 'client exports'}",
+        },
+        {
+            "WBS": "3.0",
+            "Work Package": "Validation, Modeling & Strategy Analysis",
+            "Owner": "MAREC Insights",
+            "Window": f"W{min(w1 + w2, gantt_span)}–W{gantt_span}",
+            "Gantt": _bar(min(w1 + w2, gantt_span), gantt_span, gantt_span),
+            "Key Output": f"Findings & tests for {tool_text or str(offer['name'])}",
+        },
+        {
+            "WBS": "4.0",
+            "Work Package": "Executive Readout, Sign-Off & Drift Plan",
+            "Owner": "Founder & Named Reviewer",
+            "Window": f"W{gantt_span}",
+            "Gantt": _bar(gantt_span, gantt_span, gantt_span),
+            "Key Output": str(offer["deliverable"]),
+        },
+    ]
+    return pd.DataFrame(rows)
+
+
+def _latin1_safe(text: str) -> str:
+    replacements = {
+        "\u2014": "-",
+        "\u2013": "-",
+        "\u2018": "'",
+        "\u2019": "'",
+        "\u201c": '"',
+        "\u201d": '"',
+        "\u2022": "*",
+        "\u00b7": "-",
+        "\u25a0": "[#]",
+    }
+    out = text
+    for k, v in replacements.items():
+        out = out.replace(k, v)
+    return out.encode("latin-1", errors="replace").decode("latin-1")
+
+
+def generate_proposal_pdf_bytes(
+    offer_choice: str,
+    offer: Dict[str, object],
+    client_org: str,
+    client_type: str,
+    decision_text: str,
+    tool_text: str,
+    data_choice: List[str],
+    pricing: str,
+    fee_or_target: str,
+    wbs_df: pd.DataFrame,
+) -> Optional[bytes]:
+    if FPDF is None:
+        return None
+
+    pdf = FPDF(orientation="P", unit="mm", format="Letter")
+    pdf.set_auto_page_break(auto=True, margin=16)
+    pdf.add_page()
+
+    pdf.set_fill_color(9, 21, 46)
+    pdf.rect(0, 0, 216, 36, style="F")
+
+    logo_bytes = _logo_resized(160)
+    text_x = 14.0
+    if logo_bytes and Image is not None:
+        try:
+            tmp_logo = APP_DIR / "_tmp_pdf_logo.png"
+            tmp_logo.write_bytes(logo_bytes)
+            pdf.image(str(tmp_logo), x=14, y=6, w=22, h=22)
+            text_x = 40.0
+            try:
+                tmp_logo.unlink(missing_ok=True)
+            except Exception:
+                pass
+        except Exception:
+            text_x = 14.0
+
+    pdf.set_xy(text_x, 7)
+    pdf.set_text_color(34, 211, 238)
+    pdf.set_font("Helvetica", "B", 9)
+    pdf.cell(0, 4, _latin1_safe("MAREC INSIGHTS | SCOPE OF ENGAGEMENT & PROPOSAL PLAN"), ln=True)
+
+    pdf.set_x(text_x)
+    pdf.set_text_color(255, 255, 255)
+    pdf.set_font("Helvetica", "B", 14)
+    pdf.cell(0, 6, _latin1_safe(offer_choice), ln=True)
+
+    pdf.set_x(text_x)
+    pdf.set_text_color(203, 213, 225)
+    pdf.set_font("Helvetica", "", 8.5)
+    pdf.cell(
+        0,
+        5,
+        _latin1_safe(f"Prepared by: {FOUNDER_NAME} ({FOUNDER_ROLE}) | Date: {date.today().isoformat()}"),
+        ln=True,
+    )
+    pdf.set_x(text_x)
+    pdf.cell(
+        0,
+        4.5,
+        _latin1_safe(f"Email: {CONTACT_EMAIL} | Phone: {CONTACT_PHONE} | Web: marec.site | linkedin.com/in/marecio"),
+        ln=True,
+    )
+
+    pdf.set_y(42)
+    pdf.set_text_color(15, 23, 42)
+
+    def _section_heading(title: str) -> None:
+        pdf.set_font("Helvetica", "B", 11)
+        pdf.set_text_color(9, 35, 71)
+        pdf.cell(0, 7, _latin1_safe(title), ln=True)
+        pdf.set_draw_color(34, 211, 238)
+        pdf.line(14, pdf.get_y(), 202, pdf.get_y())
+        pdf.ln(2.5)
+        pdf.set_text_color(30, 41, 59)
+        pdf.set_font("Helvetica", "", 9.5)
+
+    def _kv_row(label: str, value: str) -> None:
+        pdf.set_font("Helvetica", "B", 9.5)
+        pdf.cell(48, 5.5, _latin1_safe(f"{label}:"), ln=False)
+        pdf.set_font("Helvetica", "", 9.5)
+        pdf.multi_cell(0, 5.5, _latin1_safe(value))
+
+    _section_heading("1. Engagement Overview & Commercial Terms")
+    _kv_row("Client / Org", client_org or "TBD")
+    _kv_row("Organization Type", client_type)
+    _kv_row("Decision Supported", decision_text or "TBD")
+    _kv_row("Tool / System", tool_text or "N/A")
+    _kv_row("Available Data", ", ".join(data_choice) if data_choice else "TBD")
+    _kv_row("Pricing & Terms", f"{pricing} - {fee_or_target or 'Set on scoping call'}")
+    pdf.ln(2)
+    pdf.multi_cell(0, 5.2, _latin1_safe(str(offer["desc"])))
+    pdf.ln(3)
+
+    _section_heading("2. Engagement Steps, Deliverable & Success Measure")
+    for idx, step in enumerate(offer["steps"], start=1):  # type: ignore[arg-type]
+        pdf.multi_cell(0, 5.2, _latin1_safe(f"{idx}. {step}"))
+    pdf.ln(1.5)
+    _kv_row("Named Deliverable", str(offer["deliverable"]))
+    _kv_row("Measure of Success", str(offer["success"]))
+    pdf.ln(3)
+
+    _section_heading("3. Work Breakdown Structure (WBS) & Timeline / Gantt")
+    pdf.set_font("Helvetica", "B", 8.5)
+    pdf.set_fill_color(226, 232, 240)
+    col_widths = [14, 58, 34, 18, 28, 36]
+    headers = ["WBS", "Work Package", "Owner", "Window", "Gantt", "Output"]
+    for w, h in zip(col_widths, headers):
+        pdf.cell(w, 6, _latin1_safe(h), border=1, fill=True)
+    pdf.ln()
+
+    pdf.set_font("Helvetica", "", 8.0)
+    for _, r in wbs_df.iterrows():
+        vals = [
+            str(r["WBS"]),
+            str(r["Work Package"])[:34],
+            str(r["Owner"])[:18],
+            str(r["Window"]),
+            str(r["Gantt"]),
+            str(r["Key Output"])[:22],
+        ]
+        for w, v in zip(col_widths, vals):
+            pdf.cell(w, 6, _latin1_safe(v), border=1)
+        pdf.ln()
+    pdf.ln(3)
+
+    _section_heading("4. Data Protection, Human Approval & Contact")
+    pdf.multi_cell(
+        0,
+        5.2,
+        _latin1_safe(
+            "Sensitive and private identifiers are masked while numeric values stay preserved by default for public AI review. "
+            "Unmasked real data stays local/restricted under NDA, and a named human reviewer approves outputs affecting people."
+        ),
+    )
+    pdf.ln(2)
+    pdf.set_font("Helvetica", "I", 8.5)
+    pdf.multi_cell(
+        0,
+        4.8,
+        _latin1_safe(
+            f"Prepared by {FOUNDER_NAME}, {FOUNDER_ROLE} - MAREC Insights | {CONTACT_EMAIL} | {CONTACT_PHONE} | marec.site"
+        ),
+    )
+
+    raw_out = pdf.output()
+    if isinstance(raw_out, (bytes, bytearray)):
+        return bytes(raw_out)
+    return str(raw_out).encode("latin-1")
 
 
 # ---------------------------------------------------------------------------
@@ -921,7 +1263,7 @@ def build_validation_report(res: ValidationResult, tool_name: str, table_name: s
         lines += ["", f"_Not tested in this run: {', '.join(untested)}. Treat the verdict as provisional._"]
     lines += [
         "",
-        f"_Prepared by MAREC Insights · Mark Anthony Recio, MBA · {CONTACT_EMAIL} · {CONTACT_PHONE} · marec.site_",
+        f"_Prepared by MAREC Insights · {FOUNDER_NAME} ({FOUNDER_ROLE}) · {CONTACT_EMAIL} · {CONTACT_PHONE} · marec.site_",
         "_General guidance, not legal advice. Employment, privacy and labor rules vary; have counsel review policies._",
     ]
     return "\n".join(lines)
@@ -952,14 +1294,14 @@ def generate_dev_artifacts(
     python_code = f"""import pandas as pd
 
 real_df = pd.read_csv("{table_name}_cleaned_real.csv")
-fake_df = pd.read_csv("{table_name}_sanitized_fake_{int(noise_pct)}pct.csv")
+masked_df = pd.read_csv("{table_name}_masked_safe_{int(noise_pct)}pct_noise.csv")
 
 print("Cleaned Real shape:", real_df.shape)
-print("Sanitized Fake shape:", fake_df.shape)
+print("Masked Safe shape:", masked_df.shape)
 
-if "{safe_cat}" in fake_df.columns and "{safe_num}" in fake_df.columns:
+if "{safe_cat}" in masked_df.columns and "{safe_num}" in masked_df.columns:
     summary = (
-        fake_df.groupby("{safe_cat}", dropna=False)["{safe_num}"]
+        masked_df.groupby("{safe_cat}", dropna=False)["{safe_num}"]
         .agg(count="count", mean="mean", median="median", total="sum")
         .round(2)
     )
@@ -970,10 +1312,10 @@ if "{safe_cat}" in fake_df.columns and "{safe_num}" in fake_df.columns:
 library(readr)
 
 real_df <- read_csv("{table_name}_cleaned_real.csv", show_col_types = FALSE)
-fake_df <- read_csv("{table_name}_sanitized_fake_{int(noise_pct)}pct.csv", show_col_types = FALSE)
+masked_df <- read_csv("{table_name}_masked_safe_{int(noise_pct)}pct_noise.csv", show_col_types = FALSE)
 
-if (all(c("{safe_cat}", "{safe_num}") %in% names(fake_df))) {{
-  summary_tbl <- fake_df %>%
+if (all(c("{safe_cat}", "{safe_num}") %in% names(masked_df))) {{
+  summary_tbl <- masked_df %>%
     group_by(.data[["{safe_cat}"]]) %>%
     summarise(
       n = n(),
@@ -1104,7 +1446,7 @@ def build_five_phase_execution_pack(
 
     phase_2_df = pd.DataFrame(
         [
-            {"Framework": "PESTEL", "DS & BI Tools": "Python + Power BI / Tableau", "Focus": "Political, Economic, Social, Tech, Environmental, Legal", "Diagnostic Note": f"[{dataset_label}] Govern PII/HIPAA/IP & noise ({noise_pct:.0f}% fuzzing), labor/operating cost pressure, and repeatable ETL automation."},
+            {"Framework": "PESTEL", "DS & BI Tools": "Python + Power BI / Tableau", "Focus": "Political, Economic, Social, Tech, Environmental, Legal", "Diagnostic Note": f"[{dataset_label}] Govern PII/HIPAA/IP ({noise_pct:.0f}% optional noise), labor/operating cost pressure, and repeatable ETL automation."},
             {"Framework": "SWOT", "DS & BI Tools": "Python + Tableau", "Focus": "Strengths, Weaknesses, Opportunities, Threats", "Diagnostic Note": f"[{dataset_label}] Strength: clean multi-tab audit; Weakness: manual handoffs; Opportunity: cross-segment balancing; Threat: unmasked leaks."},
             {"Framework": "Porter's Five Forces", "DS & BI Tools": "Power BI + R Programming", "Focus": "Competitive & Operational Leverage", "Diagnostic Note": f"[{dataset_label}] Strengthen bargaining leverage and switching resilience through standardized BI/SQL & workforce intelligence."},
         ]
@@ -1113,7 +1455,7 @@ def build_five_phase_execution_pack(
     phase_3_df = pd.DataFrame(
         [
             {"Lens": "HR Analytics — Benchmark & Trend", "DS & BI Tools": "Power BI & Tableau", "Finding": f"`{top_seg}` leads `{metric}` at {top_mean} vs `{low_seg}` at {low_mean} ({spread_ratio}x spread)."},
-            {"Lens": "People Analytics — Separate Causes from Noise", "DS & BI Tools": "R Programming & Python", "Finding": f"Compare `{dataset_label}` at {noise_pct:.0f}% noise against Cleaned Real baseline before attributing variance."},
+            {"Lens": "People Analytics — Separate Causes from Noise", "DS & BI Tools": "R Programming & Python", "Finding": f"Compare `{dataset_label}` ({noise_pct:.0f}% noise) against Cleaned Real baseline before attributing variance."},
             {"Lens": "Consulting — VRIN & Blue Ocean (ERRC)", "DS & BI Tools": "Python & Tableau", "Finding": "Eliminate manual spreadsheet patching; Reduce unbudgeted spikes; Raise cross-trained coverage; Create repeatable decision pipelines."},
         ]
     )
@@ -1177,7 +1519,7 @@ def build_five_phase_execution_pack(
             "## Phase 5: Act & Monitor (Scorecard, Accuracy/Drift & Human Approval, Change Management)",
             _df_to_md(phase_5_df),
             "",
-            f"_Prepared by MAREC Insights · Mark Anthony Recio, MBA · {CONTACT_EMAIL} · {CONTACT_PHONE} · marec.site_",
+            f"_Prepared by MAREC Insights · {FOUNDER_NAME} ({FOUNDER_ROLE}) · {CONTACT_EMAIL} · {CONTACT_PHONE} · marec.site_",
         ]
     )
 
@@ -1203,8 +1545,9 @@ def build_five_phase_execution_pack(
 with st.sidebar:
     st.header("🦜 MAREC Studio")
     with st.expander("⚙️ Advanced settings (optional)", expanded=False):
-        noise_pct = st.slider("Privacy noise on the safe copy (%)", min_value=0, max_value=50, value=10, step=1)
+        noise_pct = st.slider("Optional numeric noise on masked copy (%)", min_value=0, max_value=50, value=0, step=1)
         sql_prefix = st.text_input("SQL table prefix", value="safe_table_")
+        gsheet_folder_id = st.text_input("Google Drive folder ID (optional)", value="", placeholder="Leave blank for root Drive")
         parse_text_cols = st.checkbox("Parse unstructured text columns", value=True)
         if st.button("Reset session state", key="reset_session_btn"):
             st.session_state.clear()
@@ -1212,10 +1555,10 @@ with st.sidebar:
 
     st.divider()
     st.subheader("🔒 Privacy")
-    st.markdown(f"**Noise on the safe copy:** `{noise_pct}%`")
+    st.markdown(f"**Numeric noise:** `{noise_pct}%` *(0% = numbers preserved)*")
     st.caption(
-        "Keep raw structure & fake/masked rows aligned: mask HR, HIPAA & IP locally, "
-        "use the Safe Copy with public AI chat boxes, and run scripts on real data behind your firewall."
+        "Sensitive & private fields/text are masked while numeric values stay preserved by default "
+        "so the Masked Data copy can be used safely in public AI chat boxes."
     )
 
     st.divider()
@@ -1256,7 +1599,7 @@ st.markdown(
 scheduling tools, for hospitality and shift-based employers in Las Vegas and remote.
 </p>
 <span class="chip">Fixed-scope engagements</span>
-<span class="chip">HR · HIPAA · IP protection for public AI</span>
+<span class="chip">Sensitive data masked · numbers preserved</span>
 <span class="chip">Work directly with the founder</span>
 </div>
 </div>
@@ -1351,8 +1694,8 @@ cat_cols = segment_candidates(cleaned_df, scorecard.pii_column_names)
 # ---------------------------------------------------------------------------
 if view == VIEW_CLEAN:
     st.info(
-        "**What to do:** keep the Cleaned Real file local for HR/HIPAA/IP work, and use the **Masked / Safe Copy** "
-        "(same structure & row count, with identifiers anonymized and optional noise added) when pasting into public AI chat boxes."
+        "**What to do:** keep the Cleaned Real dataset local/restricted, and use the **Masked Data (Numbers Preserved)** "
+        "copy when sharing or pasting into public AI chat boxes—sensitive/private data is masked while numeric values stay unchanged."
     )
     st.markdown(f"### 📋 Data Health Scorecard: `{selected_table}`")
     h1, h2, h3, h4 = st.columns(4)
@@ -1371,12 +1714,15 @@ if view == VIEW_CLEAN:
             st.write(f"- **Inline redactions (`[TAG_MASKED]`):** {hits_str}")
         else:
             st.write("- **Inline redactions (`[TAG_MASKED]`):** None triggered in remaining text cells")
-        st.write(f"- **Numeric Laplace noise:** `{noise_pct}%` across {len(numeric_cols)} numeric feature column(s)")
+        if noise_pct == 0:
+            st.write("- **Numeric values:** Preserved unchanged (`0%` noise) so metric figures stay intact for public AI chat")
+        else:
+            st.write(f"- **Numeric Laplace noise:** `{noise_pct}%` across {len(numeric_cols)} numeric feature column(s)")
 
     st.markdown(f"### Comparative Review ({len(cleaned_df)} rows, {len(cleaned_df.columns)} cols — structure preserved)")
     comp_l, comp_r = st.columns(2)
     with comp_l:
-        st.markdown("#### 🧹 Cleaned & Structured Real Data (keep local)")
+        st.markdown("#### 🧹 Cleaned & Structured Real Data (keep local / restricted)")
         dl_button(
             f"Download Cleaned Real CSV ({selected_table})",
             _csv_bytes(cleaned_df),
@@ -1384,19 +1730,47 @@ if view == VIEW_CLEAN:
             "text/csv",
             f"dl_real_{sig}",
         )
+        if st.button("📊 Export Cleaned Real to Google Sheets", key=f"gs_real_btn_{sig}"):
+            ok_r, msg_r, url_r = export_dataframe_to_google_sheet(
+                cleaned_df,
+                f"{selected_table}_Cleaned_Real_{date.today().isoformat()}",
+                folder_id=gsheet_folder_id,
+            )
+            st.session_state[f"gs_real_res_{sig}"] = (ok_r, msg_r, url_r)
+        if f"gs_real_res_{sig}" in st.session_state:
+            ok_r, msg_r, url_r = st.session_state[f"gs_real_res_{sig}"]
+            if ok_r and url_r:
+                st.success(f"{msg_r} [Open Cleaned Real Google Sheet]({url_r})")
+            else:
+                st.warning(msg_r)
         show_df(cleaned_df)
+
     with comp_r:
-        st.markdown("#### 🔒 Masked & Safe Fake Data (safe for public AI chat)")
+        masked_hdr_note = "numbers preserved" if noise_pct == 0 else f"{noise_pct}% noise"
+        st.markdown(f"#### 🔒 Masked Data — {masked_hdr_note} (safe for public AI chat)")
         dl_button(
-            f"Download Masked Safe CSV ({noise_pct}% Noise)",
+            f"Download Masked CSV ({masked_hdr_note})",
             _csv_bytes(sanitized_df),
-            f"{selected_table}_sanitized_fake_{noise_pct}pct.csv",
+            f"{selected_table}_masked_safe_{noise_pct}pct_noise.csv",
             "text/csv",
             f"dl_fake_{sig}",
         )
+        if st.button(f"📊 Export Masked Data to Google Sheets ({masked_hdr_note})", key=f"gs_fake_btn_{sig}"):
+            ok_f, msg_f, url_f = export_dataframe_to_google_sheet(
+                sanitized_df,
+                f"{selected_table}_Masked_Safe_{noise_pct}pctNoise_{date.today().isoformat()}",
+                folder_id=gsheet_folder_id,
+            )
+            st.session_state[f"gs_fake_res_{sig}"] = (ok_f, msg_f, url_f)
+        if f"gs_fake_res_{sig}" in st.session_state:
+            ok_f, msg_f, url_f = st.session_state[f"gs_fake_res_{sig}"]
+            if ok_f and url_f:
+                st.success(f"{msg_f} [Open Masked Data Google Sheet]({url_f})")
+            else:
+                st.warning(msg_f)
         show_df(sanitized_df)
 
-    with st.expander("🤖 Copy-paste prompt for public AI chat boxes (masked sample only)", expanded=False):
+    with st.expander("🤖 Copy-paste prompt for public AI chat boxes (masked data only)", expanded=False):
         ai_brief = build_public_ai_brief(selected_table, sanitized_df, float(noise_pct), scorecard.pii_column_names)
         st.code(ai_brief, language="markdown")
 
@@ -1410,7 +1784,7 @@ if view == VIEW_CLEAN:
             fig_real.update_layout(xaxis_title="Row Index", yaxis_title=num_choice, showlegend=False)
             show_plot(fig_real, key=f"fig_real_{sig}")
         with v_right:
-            st.markdown(f"**Masked / Safe Fake Data (Noise: {noise_pct}%):** `{num_choice}`")
+            st.markdown(f"**Masked Data ({noise_pct}% noise):** `{num_choice}`")
             fig_fake = px.bar(sanitized_df.reset_index(), x="index", y=num_choice, template="plotly_dark")
             fig_fake.update_layout(xaxis_title="Row Index", yaxis_title=num_choice, showlegend=False)
             show_plot(fig_fake, key=f"fig_fake_{sig}")
@@ -1419,12 +1793,12 @@ if view == VIEW_CLEAN:
 
     with st.expander("🛡️ How MAREC protects HR, HIPAA & IP data before public AI review"):
         st.markdown(
-            "1. **Keep raw structure, mask sensitive identifiers.** PII, HR/payroll fields, HIPAA/medical terms, IP terms, and inline patterns are masked (`MASK_XXXXXX` / `[TAG_MASKED]`) while preserving row/column layout.\n"
-            "2. **Review safely in public AI chat boxes.** Share the masked copy or schema brief with public AI tools so sensitive HR, HIPAA, or proprietary IP is never exposed or logged.\n"
-            "3. **Run real data locally.** Execute SQL, Python, or R scripts on unmasked files behind your own firewall."
+            "1. **Mask sensitive & private fields while keeping numbers intact.** PII, HR/payroll fields, HIPAA/medical terms, IP terms, and inline patterns are masked (`MASK_XXXXXX` / `[TAG_MASKED]`) while preserving numbers (`0%` noise by default).\n"
+            "2. **Review safely in public AI chat boxes.** Share the masked copy or brief with public AI tools without exposing personal, HR, HIPAA, or proprietary identifiers.\n"
+            "3. **Keep unmasked real data local/restricted.** Run scripts or share unmasked files only where authorized."
         )
         st.write(f"- **Detected sensitive / PII columns:** {', '.join(scorecard.pii_column_names) if scorecard.pii_column_names else 'None detected'}")
-        st.write(f"- **Laplace noise:** {noise_pct}% applied to numeric columns in the masked dataset.")
+        st.write(f"- **Numeric noise:** {noise_pct}% ({'numbers unchanged' if noise_pct == 0 else 'noise applied'}).")
         st.write(f"- **Unstructured text parsing:** {'Enabled' if parse_text_cols else 'Disabled'}.")
         st.write("- **Human in the loop:** monitor accuracy and drift, with human approval before operational changes.")
         st.caption("General guidance, not legal advice. HR, HIPAA, privacy, and IP rules vary—verify policies with qualified counsel.")
@@ -1449,7 +1823,7 @@ if view == VIEW_VAL:
     _det = st.expander("Report details and data version (optional)", expanded=False)
     lens = _det.radio(
         "Dataset lens",
-        ["Cleaned Real Data (run locally)", "Masked / Safe Fake Data (safe for public AI)"],
+        ["Cleaned Real Data (run locally)", "Masked Data (safe for public AI)"],
         horizontal=True,
         key=f"val_lens_{sig}",
     )
@@ -1557,7 +1931,7 @@ if view == VIEW_DIAG:
 
     _cust = st.expander("Customize the diagnostic (optional)", expanded=False)
     m_col1, m_col2, m_col3 = _cust.columns(3)
-    c_ds_choice = m_col1.selectbox("Active Dataset Lens:", ["Masked / Safe Fake Data", "Cleaned Real Data"], key=f"c_ds_{sig}")
+    c_ds_choice = m_col1.selectbox("Active Dataset Lens:", ["Masked Data (Numbers Preserved)", "Cleaned Real Data"], key=f"c_ds_{sig}")
     active_metric = m_col2.selectbox("Primary KPI Metric (Define Once):", options=numeric_cols if numeric_cols else [None], key=f"m_kpi_{sig}")
     active_segment = m_col3.selectbox("Workforce / Business Segment:", options=cat_cols if cat_cols else [None], key=f"m_seg_{sig}")
 
@@ -1698,7 +2072,7 @@ if view == VIEW_SAFETY:
             "",
             f"**Confirmed: {done} of {total}.** Open items should be resolved before an output is used in a people decision.",
             "",
-            f"_Prepared by MAREC Insights · Mark Anthony Recio, MBA · {CONTACT_EMAIL} · {CONTACT_PHONE} · marec.site_",
+            f"_Prepared by MAREC Insights · {FOUNDER_NAME} ({FOUNDER_ROLE}) · {CONTACT_EMAIL} · {CONTACT_PHONE} · marec.site_",
             "_General guidance, not legal advice. Employment, privacy and labor rules vary, so have counsel review policies._",
         ]
     )
@@ -1706,12 +2080,12 @@ if view == VIEW_SAFETY:
 
 
 # ---------------------------------------------------------------------------
-# Tab 5: scoping
+# Tab 5: scoping + proposal plan + one-click PDF download
 # ---------------------------------------------------------------------------
 if view == VIEW_SCOPE:
-    st.info("**What to do:** fill in the client details, pick an offer, and download the scope summary.")
-    st.markdown("### Scope an engagement")
-    st.caption("Each offer has a defined scope, a named deliverable and a measure of success. Pricing is a fixed fee or tied to measured results, set on the scoping call.")
+    st.info("**What to do:** fill in the client details, pick an offer, review the WBS & timeline, and click **Download Scope & Proposal Plan (.pdf)**.")
+    st.markdown("### Scope an engagement & proposal plan")
+    st.caption("Each offer has a defined scope, a Work Breakdown Structure (WBS), a timeline/Gantt plan, a named deliverable, and a measure of success.")
 
     sc1, sc2 = st.columns(2)
     client_org = sc1.text_input("Client / organization", value="", key="sc_org")
@@ -1725,20 +2099,30 @@ if view == VIEW_SCOPE:
     decision_text = sc3.text_input("Decision this work supports", value="", key="sc_decision", placeholder="e.g. Go live with automated banquet scheduling?")
     tool_text = sc4.text_input("Tool or system in scope (if any)", value="", key="sc_tool")
     data_choice = st.multiselect("Data available (exports you already have)", DATA_SOURCES, default=["Payroll", "Timekeeping"], key="sc_data")
-    pricing = st.radio("Pricing model (set on the scoping call)", ["Fixed fee", "Tied to measured results"], horizontal=True, key="sc_price")
+
+    p_col1, p_col2 = st.columns(2)
+    pricing = p_col1.radio("Pricing model (set on the scoping call)", ["Fixed fee", "Tied to measured results"], horizontal=True, key="sc_price")
+    fee_or_target = p_col2.text_input("Proposed fee or KPI target note (optional)", value="", key="sc_fee_note", placeholder="e.g. Fixed project fee or % overtime reduction")
+
+    wbs_df = build_wbs_and_gantt(offer, decision_text, tool_text, data_choice)
 
     steps_md = "\n".join(f"{i + 1}. {s}" for i, s in enumerate(offer["steps"]))  # type: ignore[arg-type]
     scope_md = "\n".join(
         [
-            f"# Scope Summary: {offer_choice}",
+            f"# Scope of Engagement & Proposal Plan: {offer_choice}",
+            f"- **Prepared by**: {FOUNDER_NAME} ({FOUNDER_ROLE}) · MAREC Insights",
+            f"- **Contact**: {CONTACT_EMAIL} · {CONTACT_PHONE} · marec.site · linkedin.com/in/marecio",
             f"- **Client**: {client_org or 'TBD'} ({client_type})",
             f"- **Decision supported**: {decision_text or 'TBD'}",
             f"- **Tool / system in scope**: {tool_text or 'N/A'}",
             f"- **Data available**: {', '.join(data_choice) if data_choice else 'TBD'}",
-            f"- **Pricing model**: {pricing} (amount set on the scoping call)",
+            f"- **Pricing model**: {pricing} ({fee_or_target or 'amount set on the scoping call'})",
             "",
             "## Steps",
             steps_md,
+            "",
+            "## Work Breakdown Structure (WBS) & Timeline / Gantt",
+            _df_to_md(wbs_df),
             "",
             "## Named deliverable",
             str(offer["deliverable"]),
@@ -1747,14 +2131,51 @@ if view == VIEW_SCOPE:
             str(offer["success"]),
             "",
             "## Data protection",
-            "Keep raw data structure aligned while masking HR, HIPAA, and IP-sensitive identifiers locally. Use masked/perturbed copies for public AI chat review and run real-data scripts behind the client's firewall, under NDA. A named reviewer approves outputs that affect people.",
+            "Sensitive and private identifiers are masked while numeric values stay preserved by default for public AI review. Unmasked real data stays local/restricted under NDA, and a named human reviewer approves outputs affecting people.",
             "",
-            f"_Prepared by MAREC Insights · Mark Anthony Recio, MBA · {CONTACT_EMAIL} · {CONTACT_PHONE} · marec.site_",
+            f"_Prepared by MAREC Insights · {FOUNDER_NAME} ({FOUNDER_ROLE}) · {CONTACT_EMAIL} · {CONTACT_PHONE} · marec.site_",
         ]
     )
-    st.markdown("#### Preview")
+
+    pdf_bytes = generate_proposal_pdf_bytes(
+        offer_choice=offer_choice,
+        offer=offer,
+        client_org=client_org,
+        client_type=client_type,
+        decision_text=decision_text,
+        tool_text=tool_text,
+        data_choice=data_choice,
+        pricing=pricing,
+        fee_or_target=fee_or_target,
+        wbs_df=wbs_df,
+    )
+
+    d_col1, d_col2 = st.columns(2)
+    with d_col1:
+        if pdf_bytes is not None:
+            dl_button(
+                "📄 Download Scope & Proposal Plan (.pdf)",
+                pdf_bytes,
+                "marec_scope_and_proposal_plan.pdf",
+                "application/pdf",
+                "dl_scope_pdf",
+            )
+        else:
+            st.warning("Install `fpdf2` (`pip install fpdf2`) to enable one-click PDF generation.")
+    with d_col2:
+        dl_button(
+            "📝 Download Scope & Proposal Plan (.md)",
+            scope_md.encode("utf-8"),
+            "marec_scope_summary.md",
+            "text/markdown",
+            "dl_scope",
+        )
+
+    st.markdown("#### Work Breakdown Structure (WBS) & Timeline / Gantt")
+    show_df(wbs_df)
+
+    st.markdown("#### Proposal Preview")
     st.markdown(scope_md)
-    dl_button("Download Scope Summary (.md)", scope_md.encode("utf-8"), "marec_scope_summary.md", "text/markdown", "dl_scope")
 
 
 # ---------------------------------------------------------------------------
@@ -1788,7 +2209,7 @@ if view == VIEW_DEV:
 
 st.markdown(
     f'<div class="marec-footer">MAREC Insights · People Analytics, Data Science &amp; Management Consulting · Las Vegas, NV · '
-    f'Founded by Mark Anthony Recio, MBA · {CONTACT_EMAIL} · {CONTACT_PHONE} · '
+    f'Founded by {FOUNDER_NAME} · {CONTACT_EMAIL} · {CONTACT_PHONE} · '
     f'<a href="{SITE_URL}" style="color:#67E8F9;">marec.site</a></div>',
     unsafe_allow_html=True,
 )
