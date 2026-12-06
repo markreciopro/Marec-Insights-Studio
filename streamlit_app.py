@@ -79,6 +79,7 @@ st.markdown(
         color: #CBD5E1;
         font-size: 0.88rem;
     }
+    .track-tools { color: #67E8F9; font-size: 0.84rem; margin-top: 0.35rem; font-weight: 600; }
     .track-label {
         color: #F8FAFC;
         font-weight: 700;
@@ -136,7 +137,9 @@ with st.sidebar:
             "HR analytics measures what is happening, people analytics explains why, "
             "and management consulting turns both into a decision."
         )
-        for p in ENGAGEMENT_PHASES:
+        st.markdown("### 5-Phase Blueprint & Tooling Matrix (Python, R Programming, Power BI, Tableau)")
+    st.dataframe(exec_pack["blueprint_df"], use_container_width=True, hide_index=True)
+    for p in ENGAGEMENT_PHASES:
             st.markdown(f"**{p['phase_num']}. {p['title']}**")
             st.caption(f"• HR: {p['hr_analytics']}\n• People: {p['people_analytics']}\n• Consulting: {p['consulting']}")
 
@@ -328,6 +331,8 @@ with tab_phases:
         mime="text/markdown",
         key=f"dl_5p_{sig}",
     )
+    st.markdown("### 5-Phase Blueprint & Tooling Matrix (Python, R Programming, Power BI, Tableau)")
+    st.dataframe(exec_pack["blueprint_df"], use_container_width=True, hide_index=True)
     for p in ENGAGEMENT_PHASES:
         t = p["tools"]
         st.markdown(
@@ -337,6 +342,7 @@ with tab_phases:
                 <div class="track-line"><span class="track-label">HR Analytics</span>{p['hr_analytics']}</div>
                 <div class="track-line"><span class="track-label">People Analytics</span>{p['people_analytics']}</div>
                 <div class="track-line"><span class="track-label">Consulting</span>{p['consulting']}</div>
+                <div class="track-tools">Tools (Python · R Programming · Power BI · Tableau): {p['tools']}</div>
                 <div class="track-line"><span class="track-label">Python</span>{t['Python']}</div>
                 <div class="track-line"><span class="track-label">R Programming</span>{t['R']}</div>
                 <div class="track-line"><span class="track-label">Power BI</span>{t['Power BI']}</div>

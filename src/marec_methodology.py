@@ -4,19 +4,14 @@ from typing import Dict, List, Optional
 import pandas as pd
 
 
-ENGAGEMENT_PHASES: List[Dict[str, object]] = [
+ENGAGEMENT_PHASES: List[Dict[str, str]] = [
     {
         "phase_num": "1",
         "title": "Frame the decision",
         "hr_analytics": "Define each metric once.",
         "people_analytics": "Write the questions as testable hypotheses.",
         "consulting": "Agree the decision, owner and success measures.",
-        "tools": {
-            "Python": "Define metric schemas, data contracts & hypothesis specs (dataclasses / JSON / pandas dtypes).",
-            "R": "Document hypothesis formulas, factor levels & analytical plan in R Markdown / Quarto.",
-            "Power BI": "Define single-source-of-truth metric names & data dictionary in semantic model.",
-            "Tableau": "Standardize dimension/measure naming & KPI layout frame before building views.",
-        },
+        "tools": "Power BI & Tableau (metric definitions & KPI alignment) · Python (schema & hypothesis validation)",
     },
     {
         "phase_num": "2",
@@ -24,12 +19,7 @@ ENGAGEMENT_PHASES: List[Dict[str, object]] = [
         "hr_analytics": "Audit the data and set the baseline.",
         "people_analytics": "Segment the workforce to see where patterns differ.",
         "consulting": "Run PESTEL, SWOT and Porter's Five Forces.",
-        "tools": {
-            "Python": "Audit nulls, duplicates & PII with pandas/numpy; profile segment baselines & noise impact.",
-            "R": "Run dplyr/skimr summaries & segment breakdowns across cohorts/departments.",
-            "Power BI": "Build baseline overview report & Power Query data-quality checks.",
-            "Tableau": "Build exploratory segment comparison sheets & environment/baseline visual checks.",
-        },
+        "tools": "Python (ETL, data health & segment prep) · Tableau & Power BI (baseline & segment visuals)",
     },
     {
         "phase_num": "3",
@@ -37,12 +27,7 @@ ENGAGEMENT_PHASES: List[Dict[str, object]] = [
         "hr_analytics": "Benchmark and trend the core metrics.",
         "people_analytics": "Use hypothesis testing to separate causes from noise.",
         "consulting": "Apply VRIN, the BCG Matrix and Blue Ocean to the options.",
-        "tools": {
-            "Python": "Run scipy/statsmodels hypothesis tests, correlation/driver checks & differential privacy sensitivity.",
-            "R": "Run ANOVA/t-tests/regressions (stats, broom) to separate true signal from noise.",
-            "Power BI": "Use DAX measures, drill-throughs & decomposition/trend visuals to spot variance drivers.",
-            "Tableau": "Use scatter/quadrant (BCG), trend lines & highlight actions to diagnose outliers.",
-        },
+        "tools": "R Programming (hypothesis testing & statistical inference) · Python (BCG/VRIN modeling) · Tableau & Power BI (trend & distribution comparisons)",
     },
     {
         "phase_num": "4",
@@ -50,12 +35,7 @@ ENGAGEMENT_PHASES: List[Dict[str, object]] = [
         "hr_analytics": "Put a cost and benefit on each option.",
         "people_analytics": "Model scenarios and risk, with fairness checks.",
         "consulting": "Rank options with RICE and write the plan.",
-        "tools": {
-            "Python": "Simulate scenarios, RICE scoring & group fairness/parity metrics across options.",
-            "R": "Run confidence intervals, scenario comparisons & sensitivity checks.",
-            "Power BI": "Build what-if / scenario comparison page & cost-vs-benefit executive summary.",
-            "Tableau": "Build parameter-driven scenario & RICE prioritization dashboard for stakeholders.",
-        },
+        "tools": "Python (RICE scoring, scenario & fairness modeling) · R Programming (risk & parity checks) · Power BI & Tableau (decision scenario views)",
     },
     {
         "phase_num": "5",
@@ -63,33 +43,9 @@ ENGAGEMENT_PHASES: List[Dict[str, object]] = [
         "hr_analytics": "Deliver a scorecard and dashboard.",
         "people_analytics": "Monitor accuracy and drift, with human approval.",
         "consulting": "Support change management and review results.",
-        "tools": {
-            "Python": "Schedule repeatable ETL, privacy masking & data/model drift checks with human-in-the-loop gate.",
-            "R": "Automate recurring validation/reporting scripts & post-launch evaluation checks.",
-            "Power BI": "Publish live executive & operational scorecard with refresh monitoring & role security.",
-            "Tableau": "Publish interactive monitoring workbook with alerts & 30-day review tracking.",
-        },
+        "tools": "Power BI & Tableau (executive scorecards & dashboards) · Python (automated drift checks) · R Programming (periodic statistical drift audits)",
     },
 ]
-
-
-def build_phase_tooling_table(phase_num: Optional[str] = None) -> pd.DataFrame:
-    """Return a clean table of Python, R, Power BI, and Tableau usage across phases."""
-    rows = []
-    for p in ENGAGEMENT_PHASES:
-        if phase_num and str(p["phase_num"]) != str(phase_num):
-            continue
-        t = p["tools"]  # type: ignore[index]
-        rows.append(
-            {
-                "Phase": f"{p['phase_num']}. {p['title']}",
-                "Python": t["Python"],
-                "R Programming": t["R"],
-                "Power BI": t["Power BI"],
-                "Tableau": t["Tableau"],
-            }
-        )
-    return pd.DataFrame(rows)
 
 
 def build_five_phase_execution_pack(
@@ -168,53 +124,67 @@ def build_five_phase_execution_pack(
 
     phase_1_df = pd.DataFrame(
         [
-            {"Track": "HR Analytics (What)", "Standard": "Define each metric once", "Applied to Active Source": f"Primary KPI = `{metric}` (Mean={overall_mean}, Total={overall_sum}) across {len(df)} records."},
-            {"Track": "People Analytics (Why)", "Standard": "Write questions as testable hypotheses", "Applied to Active Source": hypothesis_text},
-            {"Track": "Management Consulting (Decision)", "Standard": "Agree decision, owner & success measures", "Applied to Active Source": f"Owner: {decision_owner} | Target: Improve `{metric}` across `{segment}` with privacy-safe governance."},
+            {"Track": "HR Analytics (What)", "Standard": "Define each metric once", "DS & BI Tools": "Power BI & Tableau", "Applied to Active Source": f"Primary KPI = `{metric}` (Mean={overall_mean}, Total={overall_sum}) across {len(df)} records."},
+            {"Track": "People Analytics (Why)", "Standard": "Write questions as testable hypotheses", "DS & BI Tools": "Python & R Programming", "Applied to Active Source": hypothesis_text},
+            {"Track": "Management Consulting (Decision)", "Standard": "Agree decision, owner & success measures", "DS & BI Tools": "Power BI & Tableau", "Applied to Active Source": f"Owner: {decision_owner} | Target: Improve `{metric}` across `{segment}` with privacy-safe governance."},
         ]
     )
 
     phase_2_df = pd.DataFrame(
         [
-            {"Framework": "PESTEL", "Focus": "Political, Economic, Social, Tech, Environmental, Legal", "Diagnostic Note": f"[{dataset_label}] Govern PII/noise ({noise_pct:.0f}% fuzzing), labor/operating cost pressure, and repeatable ETL automation."},
-            {"Framework": "SWOT", "Focus": "Strengths, Weaknesses, Opportunities, Threats", "Diagnostic Note": f"[{dataset_label}] Strength: clean multi-tab audit; Weakness: manual handoffs; Opportunity: cross-segment balancing; Threat: unmasked AI leaks."},
-            {"Framework": "Porter's Five Forces", "Focus": "Competitive & Operational Leverage", "Diagnostic Note": f"[{dataset_label}] Strengthen bargaining leverage and switching resilience through standardized BI/SQL & workforce intelligence."},
+            {"Framework": "PESTEL", "DS & BI Tools": "Python + Power BI / Tableau", "Focus": "Political, Economic, Social, Tech, Environmental, Legal", "Diagnostic Note": f"[{dataset_label}] Govern PII/noise ({noise_pct:.0f}% fuzzing), labor/operating cost pressure, and repeatable ETL automation."},
+            {"Framework": "SWOT", "DS & BI Tools": "Python + Tableau", "Focus": "Strengths, Weaknesses, Opportunities, Threats", "Diagnostic Note": f"[{dataset_label}] Strength: clean multi-tab audit; Weakness: manual handoffs; Opportunity: cross-segment balancing; Threat: unmasked AI leaks."},
+            {"Framework": "Porter's Five Forces", "DS & BI Tools": "Power BI + R Programming", "Focus": "Competitive & Operational Leverage", "Diagnostic Note": f"[{dataset_label}] Strengthen bargaining leverage and switching resilience through standardized BI/SQL & workforce intelligence."},
         ]
     )
 
     phase_3_df = pd.DataFrame(
         [
-            {"Lens": "HR Analytics — Benchmark & Trend", "Finding": f"`{top_seg}` leads `{metric}` at {top_mean} vs `{low_seg}` at {low_mean} ({spread_ratio}x spread)."},
-            {"Lens": "People Analytics — Separate Causes from Noise", "Finding": f"Compare `{dataset_label}` at {noise_pct:.0f}% noise against Cleaned Real baseline before attributing variance."},
-            {"Lens": "Consulting — VRIN & Blue Ocean (ERRC)", "Finding": "Eliminate manual spreadsheet patching; Reduce unbudgeted spikes; Raise cross-trained coverage; Create repeatable decision pipelines."},
+            {"Lens": "HR Analytics — Benchmark & Trend", "DS & BI Tools": "Power BI & Tableau", "Finding": f"`{top_seg}` leads `{metric}` at {top_mean} vs `{low_seg}` at {low_mean} ({spread_ratio}x spread)."},
+            {"Lens": "People Analytics — Separate Causes from Noise", "DS & BI Tools": "R Programming & Python", "Finding": f"Compare `{dataset_label}` at {noise_pct:.0f}% noise against Cleaned Real baseline before attributing variance."},
+            {"Lens": "Consulting — VRIN & Blue Ocean (ERRC)", "DS & BI Tools": "Python & Tableau", "Finding": "Eliminate manual spreadsheet patching; Reduce unbudgeted spikes; Raise cross-trained coverage; Create repeatable decision pipelines."},
         ]
     )
 
     phase_4_df = pd.DataFrame(
         [
-            {"Lens": "HR Analytics — Cost & Benefit", "Action": f"Quantify unit cost vs revenue/output impact on `{metric}` before scaling changes."},
-            {"Lens": "People Analytics — Scenario, Risk & Fairness", "Action": "Check group parity across segments so schedule or policy shifts do not create unfair burden."},
-            {"Lens": "Consulting — RICE Ranking & Plan", "Action": f"Calculated RICE Score = {rice_score} (Reach={reach}, Impact={impact}, Confidence={confidence_pct}%, Effort={effort_weeks} wks)."},
+            {"Lens": "HR Analytics — Cost & Benefit", "DS & BI Tools": "Python & Power BI", "Action": f"Quantify unit cost vs revenue/output impact on `{metric}` before scaling changes."},
+            {"Lens": "People Analytics — Scenario, Risk & Fairness", "DS & BI Tools": "R Programming & Python", "Action": "Check group parity across segments so schedule or policy shifts do not create unfair burden."},
+            {"Lens": "Consulting — RICE Ranking & Plan", "DS & BI Tools": "Python & Tableau", "Action": f"Calculated RICE Score = {rice_score} (Reach={reach}, Impact={impact}, Confidence={confidence_pct}%, Effort={effort_weeks} wks)."},
         ]
     )
 
     phase_5_df = pd.DataFrame(
         [
-            {"Lens": "HR Analytics — Scorecard & Dashboard", "Deliverable": f"Publish Power BI DAX, Tableau workbook & PostgreSQL views for `{table_name}`."},
-            {"Lens": "People Analytics — Accuracy, Drift & Human Approval", "Deliverable": "Keep human-in-the-loop sign-off on all AI/model recommendations and monitor metric drift."},
-            {"Lens": "Consulting — Change Management & Review", "Deliverable": "30-day diagnostic checkpoint reviewing KPI movement against Phase 1 baseline."},
+            {"Lens": "HR Analytics — Scorecard & Dashboard", "DS & BI Tools": "Power BI & Tableau", "Deliverable": f"Publish Power BI DAX, Tableau views & PostgreSQL tables for `{table_name}`."},
+            {"Lens": "People Analytics — Accuracy, Drift & Human Approval", "DS & BI Tools": "Python & R Programming", "Deliverable": "Keep human-in-the-loop sign-off on all AI/model recommendations and monitor metric drift."},
+            {"Lens": "Consulting — Change Management & Review", "DS & BI Tools": "Power BI & Tableau", "Deliverable": "30-day diagnostic checkpoint reviewing KPI movement against Phase 1 baseline."},
         ]
     )
 
-    tooling_df = build_phase_tooling_table()
+    blueprint_df = pd.DataFrame(
+        [
+            {
+                "Phase": f"{p['phase_num']}. {p['title']}",
+                "HR Analytics": p["hr_analytics"],
+                "People Analytics": p["people_analytics"],
+                "Consulting": p["consulting"],
+                "Recommended DS & BI Tools": p["tools"],
+            }
+            for p in ENGAGEMENT_PHASES
+        ]
+    )
 
     md_report = "\n".join(
         [
-            f"# MAREC Insights — 5-Phase Engagement Diagnostic ({table_name})",
+            f"# MAREC Insights — 5-Phase Engagement Blueprint & Diagnostic ({table_name})",
             f"- **Active Dataset**: {dataset_label} (Noise: {noise_pct:.0f}%)",
             f"- **Decision Owner**: {decision_owner}",
             f"- **Hypothesis**: {hypothesis_text}",
             f"- **RICE Priority Score**: {rice_score}",
+            "",
+            "## 5-Phase Blueprint & Tooling Matrix (Python, R Programming, Power BI, Tableau)",
+            blueprint_df.to_markdown(index=False),
             "",
             "## Phase 1: Frame the Decision",
             phase_1_df.to_markdown(index=False),
@@ -230,11 +200,8 @@ def build_five_phase_execution_pack(
             "## Phase 4: Decide (Cost/Benefit, Fairness Check, RICE Plan)",
             phase_4_df.to_markdown(index=False),
             "",
-            "## Phase 5: Act & Monitor (Scorecard, Accuracy/Drift & Human Approval)",
+            "## Phase 5: Act & Monitor (Scorecard, Accuracy/Drift & Human Approval, Change Management)",
             phase_5_df.to_markdown(index=False),
-            "",
-            "## Data Science & BI Tooling Across All 5 Phases (Python, R, Power BI, Tableau)",
-            tooling_df.to_markdown(index=False),
         ]
     )
 
@@ -243,12 +210,12 @@ def build_five_phase_execution_pack(
         "top_seg": top_seg,
         "top_mean": top_mean,
         "spread_ratio": spread_ratio,
+        "blueprint_df": blueprint_df,
         "phase_1_df": phase_1_df,
         "phase_2_df": phase_2_df,
         "phase_3_df": phase_3_df,
         "bcg_df": pd.DataFrame(bcg_rows),
         "phase_4_df": phase_4_df,
         "phase_5_df": phase_5_df,
-        "tooling_df": tooling_df,
         "md_report": md_report,
     }
