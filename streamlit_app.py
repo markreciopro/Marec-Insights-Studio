@@ -27,7 +27,7 @@ except Exception:
 
 
 # ---------------------------------------------------------------------------
-# Brand assets
+# Brand assets & contact constants
 # ---------------------------------------------------------------------------
 APP_DIR = Path(__file__).resolve().parent
 LOGO_PATH = APP_DIR / "assets" / "marec_parrot_logo.png"
@@ -38,6 +38,8 @@ LOGO_URL = (
 SITE_URL = "https://marec.site"
 LINKEDIN_URL = "https://www.linkedin.com/in/marecio/"
 GUIDE_URL = "https://raw.githubusercontent.com/markreciopro/marec_insights/main/docs/app.pdf"
+CONTACT_EMAIL = "mark.recio@marec.site"
+CONTACT_PHONE = "(702) 763-2573"
 
 
 @lru_cache(maxsize=1)
@@ -140,6 +142,11 @@ st.markdown(
 .offer-desc { color: #CBD5E1; font-size: 0.84rem; line-height: 1.4; }
 .marec-footer { color: #94A3B8; font-size: 0.85rem; margin-top: 1.5rem; padding-top: 0.75rem;
     border-top: 1px solid #1E3A6E; }
+@media (max-width: 768px) {
+    .marec-hero { flex-direction: column; align-items: flex-start; gap: 0.9rem; padding: 1rem 1.1rem; }
+    .hero-logo { width: 88px; height: 88px; }
+    .marec-title { font-size: 1.45rem; }
+}
 </style>
 """
     ),
@@ -148,7 +155,7 @@ st.markdown(
 
 
 # ---------------------------------------------------------------------------
-# Streamlit version-safe helpers (width API changed across releases)
+# Streamlit version-safe helpers
 # ---------------------------------------------------------------------------
 def show_df(df: pd.DataFrame) -> None:
     try:
@@ -158,6 +165,12 @@ def show_df(df: pd.DataFrame) -> None:
 
 
 def show_plot(fig, key: Optional[str] = None) -> None:
+    fig.update_layout(
+        paper_bgcolor="#081226",
+        plot_bgcolor="#0D1B38",
+        font=dict(color="#F8FAFC"),
+        margin=dict(l=40, r=24, t=42, b=40),
+    )
     try:
         st.plotly_chart(fig, width="stretch", key=key)
     except Exception:
@@ -303,9 +316,9 @@ DATA_SOURCES: List[str] = [
 
 HOW_TO_STEPS: List[str] = [
     "**Add your data.** Drag in an Excel, CSV or PDF export (payroll, timekeeping, schedules, HRIS). No file? Skip this: sample data is already loaded so you can try everything.",
-    "**Pick a task.** Choose what you want to do: clean data, check an AI tool, run a diagnostic, or scope a client engagement.",
+    "**Pick a task.** Choose what you want to do: clean & mask data, check an AI tool, run a diagnostic, check AI safety, scope an engagement, or view developer code.",
     "**Review the result.** The app fills in the settings for you. Only open the “optional” boxes if something looks wrong.",
-    "**Download and review.** Save the cleaned file, safe copy, report or scope summary. A named person should review it before anyone acts on it.",
+    "**Download and review.** Save the cleaned file, masked safe copy, report or scope summary. A named person should review it before anyone acts on it.",
     "**Public AI tip.** Never paste raw HR, HIPAA, or proprietary IP into public AI chat boxes. Use the Masked / Safe Copy (same structure, anonymized & noise-protected) for public AI review, and run scripts on real data locally.",
 ]
 
@@ -623,9 +636,13 @@ def clean_and_score_table(
 def _scrub_inline_sensitive_text(
     val: str,
     extra_patterns: Optional[List[Tuple[str, re.Pattern[str]]]] = None,
+    hit_counts: Optional[Dict[str, int]] = None,
 ) -> str:
     txt = val
     for tag, pat in SENSITIVE_TEXT_PATTERNS + (extra_patterns or []):
+        matches = pat.findall(txt)
+        if matches and hit_counts is not None:
+            hit_counts[tag] = hit_counts.get(tag, 0) + len(matches)
         txt = pat.sub(f"[{tag}_MASKED]", txt)
     return txt
 
@@ -636,14 +653,14 @@ def build_sanitized_fake_data(
     pii_cols: List[str],
     seed: int = 42,
     extra_patterns: Optional[List[Tuple[str, re.Pattern[str]]]] = None,
-) -> pd.DataFrame:
+) -> Tuple[pd.DataFrame, Dict[str, int]]:
     """Preserves raw schema, row count, and data types while masking PII/HR/HIPAA/IP fields
     and optionally adding Laplace noise to numeric columns for safe public AI review."""
     sanitized = cleaned_df.copy()
     rng = np.random.default_rng(seed)
     noise_frac = max(0.0, float(noise_pct)) / 100.0
+    inline_hits: Dict[str, int] = {}
 
-    # 1. Mask flagged HR / PII / HIPAA / IP identifier columns with consistent pseudonyms
     for col in pii_cols:
         if col in sanitized.columns:
             token_map: Dict[str, str] = {}
@@ -659,16 +676,16 @@ def build_sanitized_fake_data(
                     masked_vals.append(token_map[s_val])
             sanitized[col] = masked_vals
 
-    # 2. Scrub any inline PII/HIPAA/IP patterns inside remaining text columns while keeping structure
     for col in sanitized.select_dtypes(include=["object", "string"]).columns:
         if col in pii_cols or str(col).endswith(DERIVED_SUFFIXES):
             continue
         sanitized[col] = [
-            _scrub_inline_sensitive_text(str(v), extra_patterns=extra_patterns) if pd.notna(v) else np.nan
+            _scrub_inline_sensitive_text(str(v), extra_patterns=extra_patterns, hit_counts=inline_hits)
+            if pd.notna(v)
+            else np.nan
             for v in sanitized[col]
         ]
 
-    # 3. Apply optional Laplace noise on numeric columns (keeps exact column & row structure)
     if noise_frac > 0:
         for col in sanitized.select_dtypes(include=["number"]).columns:
             if str(col).endswith(DERIVED_SUFFIXES):
@@ -688,7 +705,7 @@ def build_sanitized_fake_data(
                 else:
                     sanitized.loc[mask, col] = np.round(vals, 2)
 
-    return sanitized
+    return sanitized, inline_hits
 
 
 def build_public_ai_brief(table_name: str, masked_df: pd.DataFrame, noise_pct: float, pii_cols: List[str]) -> str:
@@ -850,7 +867,7 @@ def run_tool_validation(
     add("Systematic bias", None if np.isnan(bias_pct) else abs(bias_pct) <= bias_max,
         f"Bias {bias_pct:+.1f}% (negative = under-forecast) vs ±{bias_max:.0f}%")
     add("Fairness across groups", None if fairness_ratio is None else fairness_ratio <= fairness_max,
-        "Select a group column" if fairness_ratio is None
+        "Select a group column with >= 2 groups" if fairness_ratio is None
         else f"Worst/best group error ratio {fairness_ratio}x ({worst_group} vs {best_group}) vs limit {fairness_max}x")
     add("Work-rule / overtime check", None if rule_violation_pct is None else rule_violation_pct <= rule_max_pct,
         "Select scheduled and overtime columns" if rule_violation_pct is None
@@ -902,7 +919,11 @@ def build_validation_report(res: ValidationResult, tool_name: str, table_name: s
     ]
     if untested:
         lines += ["", f"_Not tested in this run: {', '.join(untested)}. Treat the verdict as provisional._"]
-    lines += ["", "_General guidance, not legal advice. Employment, privacy and labor rules vary; have counsel review policies._"]
+    lines += [
+        "",
+        f"_Prepared by MAREC Insights · Mark Anthony Recio, MBA · {CONTACT_EMAIL} · {CONTACT_PHONE} · marec.site_",
+        "_General guidance, not legal advice. Employment, privacy and labor rules vary; have counsel review policies._",
+    ]
     return "\n".join(lines)
 
 
@@ -1155,6 +1176,8 @@ def build_five_phase_execution_pack(
             "",
             "## Phase 5: Act & Monitor (Scorecard, Accuracy/Drift & Human Approval, Change Management)",
             _df_to_md(phase_5_df),
+            "",
+            f"_Prepared by MAREC Insights · Mark Anthony Recio, MBA · {CONTACT_EMAIL} · {CONTACT_PHONE} · marec.site_",
         ]
     )
 
@@ -1183,6 +1206,9 @@ with st.sidebar:
         noise_pct = st.slider("Privacy noise on the safe copy (%)", min_value=0, max_value=50, value=10, step=1)
         sql_prefix = st.text_input("SQL table prefix", value="safe_table_")
         parse_text_cols = st.checkbox("Parse unstructured text columns", value=True)
+        if st.button("Reset session state", key="reset_session_btn"):
+            st.session_state.clear()
+            st.rerun()
 
     st.divider()
     st.subheader("🔒 Privacy")
@@ -1208,6 +1234,7 @@ with st.sidebar:
             unsafe_allow_html=True,
         )
     st.markdown(f"[🌐 marec.site]({SITE_URL}) · [💼 LinkedIn]({LINKEDIN_URL}) · [📄 Dataset & guide (PDF)]({GUIDE_URL})")
+    st.caption(f"{CONTACT_EMAIL} · {CONTACT_PHONE}")
 
 
 # ---------------------------------------------------------------------------
@@ -1258,10 +1285,14 @@ st.success(load_msg)
 
 _table_names = list(sources_map.keys())
 if len(_table_names) > 1:
-    selected_table = st.selectbox("Which sheet or file do you want to work with?", options=_table_names)
+    selected_table = st.selectbox(
+        "Which sheet or file do you want to work with?",
+        options=_table_names,
+        format_func=lambda name: f"{name} ({sources_map[name].shape[0]} rows × {sources_map[name].shape[1]} cols)",
+    )
 else:
     selected_table = _table_names[0]
-    st.caption(f"Working with: `{selected_table}`")
+    st.caption(f"Working with: `{selected_table}` ({sources_map[selected_table].shape[0]} rows × {sources_map[selected_table].shape[1]} cols)")
 
 raw_table_df = sources_map[selected_table]
 
@@ -1299,7 +1330,7 @@ cleaned_df, scorecard = clean_and_score_table(
     extra_hints=custom_hints_list,
     extra_patterns=custom_regex_patterns,
 )
-sanitized_df = build_sanitized_fake_data(
+sanitized_df, inline_mask_hits = build_sanitized_fake_data(
     cleaned_df=cleaned_df,
     noise_pct=float(noise_pct),
     pii_cols=scorecard.pii_column_names,
@@ -1329,6 +1360,18 @@ if view == VIEW_CLEAN:
     h2.metric("Missing Values", scorecard.missing_values)
     h3.metric("Duplicate Rows", scorecard.duplicate_rows)
     h4.metric("PII / Sensitive Columns", scorecard.pii_risk_columns)
+
+    with st.expander("🔎 Masking Audit Summary (verify what was protected)", expanded=False):
+        st.write(
+            f"- **Pseudonymized columns (`MASK_XXXXXX`):** "
+            f"{', '.join(scorecard.pii_column_names) if scorecard.pii_column_names else 'None detected'}"
+        )
+        if inline_mask_hits:
+            hits_str = ", ".join(f"{k}: {v}" for k, v in sorted(inline_mask_hits.items()))
+            st.write(f"- **Inline redactions (`[TAG_MASKED]`):** {hits_str}")
+        else:
+            st.write("- **Inline redactions (`[TAG_MASKED]`):** None triggered in remaining text cells")
+        st.write(f"- **Numeric Laplace noise:** `{noise_pct}%` across {len(numeric_cols)} numeric feature column(s)")
 
     st.markdown(f"### Comparative Review ({len(cleaned_df)} rows, {len(cleaned_df.columns)} cols — structure preserved)")
     comp_l, comp_r = st.columns(2)
@@ -1655,6 +1698,7 @@ if view == VIEW_SAFETY:
             "",
             f"**Confirmed: {done} of {total}.** Open items should be resolved before an output is used in a people decision.",
             "",
+            f"_Prepared by MAREC Insights · Mark Anthony Recio, MBA · {CONTACT_EMAIL} · {CONTACT_PHONE} · marec.site_",
             "_General guidance, not legal advice. Employment, privacy and labor rules vary, so have counsel review policies._",
         ]
     )
@@ -1705,7 +1749,7 @@ if view == VIEW_SCOPE:
             "## Data protection",
             "Keep raw data structure aligned while masking HR, HIPAA, and IP-sensitive identifiers locally. Use masked/perturbed copies for public AI chat review and run real-data scripts behind the client's firewall, under NDA. A named reviewer approves outputs that affect people.",
             "",
-            "_Prepared by MAREC Insights · Mark Anthony Recio, MBA · marec.site_",
+            f"_Prepared by MAREC Insights · Mark Anthony Recio, MBA · {CONTACT_EMAIL} · {CONTACT_PHONE} · marec.site_",
         ]
     )
     st.markdown("#### Preview")
@@ -1744,6 +1788,7 @@ if view == VIEW_DEV:
 
 st.markdown(
     f'<div class="marec-footer">MAREC Insights · People Analytics, Data Science &amp; Management Consulting · Las Vegas, NV · '
-    f'Founded by Mark Anthony Recio, MBA · <a href="{SITE_URL}" style="color:#67E8F9;">marec.site</a></div>',
+    f'Founded by Mark Anthony Recio, MBA · {CONTACT_EMAIL} · {CONTACT_PHONE} · '
+    f'<a href="{SITE_URL}" style="color:#67E8F9;">marec.site</a></div>',
     unsafe_allow_html=True,
 )
