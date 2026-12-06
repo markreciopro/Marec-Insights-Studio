@@ -293,6 +293,170 @@ def export_dataframe_to_google_sheet(
 
 
 # ---------------------------------------------------------------------------
+# Branded PDF generation helpers (all documents export as PDF)
+# ---------------------------------------------------------------------------
+def _latin1_safe(text: str) -> str:
+    replacements = {
+        "\u2014": "-",
+        "\u2013": "-",
+        "\u2018": "'",
+        "\u2019": "'",
+        "\u201c": '"',
+        "\u201d": '"',
+        "\u2022": "*",
+        "\u00b7": "-",
+        "\u25a0": "[#]",
+        "\u2192": "->",
+        "\u00b1": "+/-",
+    }
+    out = str(text)
+    for k, v in replacements.items():
+        out = out.replace(k, v)
+    return out.encode("latin-1", errors="replace").decode("latin-1")
+
+
+class _MarecPDF(FPDF if FPDF is not None else object):
+    def __init__(self, doc_kicker: str, doc_title: str) -> None:
+        super().__init__(orientation="P", unit="mm", format="Letter")
+        self.doc_kicker = doc_kicker
+        self.doc_title = doc_title
+        self.set_auto_page_break(auto=True, margin=16)
+
+    def add_branded_cover_header(self) -> None:
+        self.add_page()
+        self.set_fill_color(9, 21, 46)
+        self.rect(0, 0, 216, 36, style="F")
+
+        logo_bytes = _logo_resized(160)
+        text_x = 14.0
+        if logo_bytes and Image is not None:
+            try:
+                tmp_logo = APP_DIR / "_tmp_pdf_logo.png"
+                tmp_logo.write_bytes(logo_bytes)
+                self.image(str(tmp_logo), x=14, y=6, w=22, h=22)
+                text_x = 40.0
+                try:
+                    tmp_logo.unlink(missing_ok=True)
+                except Exception:
+                    pass
+            except Exception:
+                text_x = 14.0
+
+        self.set_xy(text_x, 7)
+        self.set_text_color(34, 211, 238)
+        self.set_font("Helvetica", "B", 9)
+        self.cell(0, 4, _latin1_safe(self.doc_kicker), ln=True)
+
+        self.set_x(text_x)
+        self.set_text_color(255, 255, 255)
+        self.set_font("Helvetica", "B", 13.5)
+        self.cell(0, 6, _latin1_safe(self.doc_title[:68]), ln=True)
+
+        self.set_x(text_x)
+        self.set_text_color(203, 213, 225)
+        self.set_font("Helvetica", "", 8.5)
+        self.cell(
+            0,
+            5,
+            _latin1_safe(f"Prepared by: {FOUNDER_NAME} ({FOUNDER_ROLE}) | Date: {date.today().isoformat()}"),
+            ln=True,
+        )
+        self.set_x(text_x)
+        self.cell(
+            0,
+            4.5,
+            _latin1_safe(f"Email: {CONTACT_EMAIL} | Phone: {CONTACT_PHONE} | Web: marec.site | linkedin.com/in/marecio"),
+            ln=True,
+        )
+        self.set_y(42)
+        self.set_text_color(15, 23, 42)
+
+    def section_heading(self, title: str) -> None:
+        if self.get_y() > 245:
+            self.add_page()
+        self.set_font("Helvetica", "B", 11)
+        self.set_text_color(9, 35, 71)
+        self.cell(0, 7, _latin1_safe(title), ln=True)
+        self.set_draw_color(34, 211, 238)
+        self.line(14, self.get_y(), 202, self.get_y())
+        self.ln(2.5)
+        self.set_text_color(30, 41, 59)
+        self.set_font("Helvetica", "", 9.2)
+
+    def kv_row(self, label: str, value: str) -> None:
+        self.set_font("Helvetica", "B", 9.2)
+        self.cell(52, 5.2, _latin1_safe(f"{label}:"), ln=False)
+        self.set_font("Helvetica", "", 9.2)
+        self.multi_cell(0, 5.2, _latin1_safe(value))
+
+    def body_text(self, text: str) -> None:
+        self.set_font("Helvetica", "", 9.2)
+        self.set_text_color(30, 41, 59)
+        self.multi_cell(0, 5.0, _latin1_safe(text))
+        self.ln(1.5)
+
+    def bullet_list(self, items: List[str]) -> None:
+        self.set_font("Helvetica", "", 9.0)
+        self.set_text_color(30, 41, 59)
+        for item in items:
+            self.multi_cell(0, 5.0, _latin1_safe(f"* {item}"))
+        self.ln(1.5)
+
+    def render_table(self, df: pd.DataFrame, col_widths: Optional[List[float]] = None) -> None:
+        if df is None or df.empty:
+            self.body_text("No table rows available.")
+            return
+        cols = [str(c) for c in df.columns]
+        n = len(cols)
+        usable_w = 188.0
+        if not col_widths or len(col_widths) != n:
+            col_widths = [usable_w / n] * n
+
+        if self.get_y() > 240:
+            self.add_page()
+
+        self.set_font("Helvetica", "B", 8.0)
+        self.set_fill_color(226, 232, 240)
+        self.set_text_color(15, 23, 42)
+        for w, h in zip(col_widths, cols):
+            max_chars = max(int(w / 2.0), 6)
+            self.cell(w, 6, _latin1_safe(h[:max_chars]), border=1, fill=True)
+        self.ln()
+
+        self.set_font("Helvetica", "", 7.8)
+        for _, r in df.iterrows():
+            if self.get_y() > 255:
+                self.add_page()
+            for w, c in zip(col_widths, df.columns):
+                max_chars = max(int(w / 1.9), 6)
+                val_str = str(r[c]).replace("\n", " ")
+                if len(val_str) > max_chars:
+                    val_str = val_str[: max_chars - 2] + ".."
+                self.cell(w, 5.6, _latin1_safe(val_str), border=1)
+            self.ln()
+        self.ln(2.5)
+
+    def add_disclaimer_footer(self) -> None:
+        self.ln(2)
+        self.set_font("Helvetica", "I", 8.2)
+        self.set_text_color(71, 85, 105)
+        self.multi_cell(
+            0,
+            4.5,
+            _latin1_safe(
+                f"Prepared by {FOUNDER_NAME}, {FOUNDER_ROLE} - MAREC Insights | {CONTACT_EMAIL} | {CONTACT_PHONE} | marec.site. "
+                "General guidance, not legal advice. Employment, privacy and labor rules vary; have counsel review policies."
+            ),
+        )
+
+    def to_bytes(self) -> bytes:
+        raw_out = self.output()
+        if isinstance(raw_out, (bytes, bytearray)):
+            return bytes(raw_out)
+        return str(raw_out).encode("latin-1")
+
+
+# ---------------------------------------------------------------------------
 # Content mirrored from marec.site
 # ---------------------------------------------------------------------------
 ENGAGEMENT_PHASES: List[Dict[str, str]] = [
@@ -429,7 +593,7 @@ HOW_TO_STEPS: List[str] = [
     "**Add your data.** Drag in an Excel, CSV or PDF export (payroll, timekeeping, schedules, HRIS). No file? Skip this: sample data is already loaded so you can try everything.",
     "**Pick a task.** Choose what you want to do: clean & mask data, check an AI tool, run a diagnostic, check AI safety, scope an engagement, or view developer code.",
     "**Review the result.** Sensitive and private fields are masked while numeric values stay intact (0% noise by default). Only open “optional” boxes if you want custom rules or optional noise.",
-    "**Download or export.** Save the cleaned or masked dataset to CSV or Google Sheets, or download the report / scope & proposal PDF.",
+    "**Export & download.** Export datasets directly to **Google Sheets**, and download all validation reports, diagnostics, checklists, and scope & proposal plans as **PDF**.",
     "**Public AI tip.** Use the Masked Data copy (sensitive/private data masked, numbers preserved) for public AI chat boxes, and keep unmasked real data local/restricted.",
 ]
 
@@ -873,12 +1037,6 @@ def _df_to_md(df: pd.DataFrame) -> str:
     return "\n".join([header, sep] + body_lines)
 
 
-def _csv_bytes(df: pd.DataFrame) -> bytes:
-    buf = io.StringIO()
-    df.to_csv(buf, index=False)
-    return buf.getvalue().encode("utf-8")
-
-
 def _guess(cols: List[str], keys: Tuple[str, ...], default: str = "(none)") -> str:
     for k in keys:
         for c in cols:
@@ -888,7 +1046,7 @@ def _guess(cols: List[str], keys: Tuple[str, ...], default: str = "(none)") -> s
 
 
 # ---------------------------------------------------------------------------
-# Scope & Proposal Plan builder (WBS, Gantt schedule, Markdown & PDF bytes)
+# Scope & Proposal Plan builder (WBS, Gantt schedule & PDF bytes)
 # ---------------------------------------------------------------------------
 def build_wbs_and_gantt(
     offer: Dict[str, object],
@@ -944,24 +1102,6 @@ def build_wbs_and_gantt(
     return pd.DataFrame(rows)
 
 
-def _latin1_safe(text: str) -> str:
-    replacements = {
-        "\u2014": "-",
-        "\u2013": "-",
-        "\u2018": "'",
-        "\u2019": "'",
-        "\u201c": '"',
-        "\u201d": '"',
-        "\u2022": "*",
-        "\u00b7": "-",
-        "\u25a0": "[#]",
-    }
-    out = text
-    for k, v in replacements.items():
-        out = out.replace(k, v)
-    return out.encode("latin-1", errors="replace").decode("latin-1")
-
-
 def generate_proposal_pdf_bytes(
     offer_choice: str,
     offer: Dict[str, object],
@@ -977,144 +1117,43 @@ def generate_proposal_pdf_bytes(
     if FPDF is None:
         return None
 
-    pdf = FPDF(orientation="P", unit="mm", format="Letter")
-    pdf.set_auto_page_break(auto=True, margin=16)
-    pdf.add_page()
-
-    pdf.set_fill_color(9, 21, 46)
-    pdf.rect(0, 0, 216, 36, style="F")
-
-    logo_bytes = _logo_resized(160)
-    text_x = 14.0
-    if logo_bytes and Image is not None:
-        try:
-            tmp_logo = APP_DIR / "_tmp_pdf_logo.png"
-            tmp_logo.write_bytes(logo_bytes)
-            pdf.image(str(tmp_logo), x=14, y=6, w=22, h=22)
-            text_x = 40.0
-            try:
-                tmp_logo.unlink(missing_ok=True)
-            except Exception:
-                pass
-        except Exception:
-            text_x = 14.0
-
-    pdf.set_xy(text_x, 7)
-    pdf.set_text_color(34, 211, 238)
-    pdf.set_font("Helvetica", "B", 9)
-    pdf.cell(0, 4, _latin1_safe("MAREC INSIGHTS | SCOPE OF ENGAGEMENT & PROPOSAL PLAN"), ln=True)
-
-    pdf.set_x(text_x)
-    pdf.set_text_color(255, 255, 255)
-    pdf.set_font("Helvetica", "B", 14)
-    pdf.cell(0, 6, _latin1_safe(offer_choice), ln=True)
-
-    pdf.set_x(text_x)
-    pdf.set_text_color(203, 213, 225)
-    pdf.set_font("Helvetica", "", 8.5)
-    pdf.cell(
-        0,
-        5,
-        _latin1_safe(f"Prepared by: {FOUNDER_NAME} ({FOUNDER_ROLE}) | Date: {date.today().isoformat()}"),
-        ln=True,
+    pdf = _MarecPDF(
+        doc_kicker="MAREC INSIGHTS | SCOPE OF ENGAGEMENT & PROPOSAL PLAN",
+        doc_title=offer_choice,
     )
-    pdf.set_x(text_x)
-    pdf.cell(
-        0,
-        4.5,
-        _latin1_safe(f"Email: {CONTACT_EMAIL} | Phone: {CONTACT_PHONE} | Web: marec.site | linkedin.com/in/marecio"),
-        ln=True,
-    )
+    pdf.add_branded_cover_header()
 
-    pdf.set_y(42)
-    pdf.set_text_color(15, 23, 42)
-
-    def _section_heading(title: str) -> None:
-        pdf.set_font("Helvetica", "B", 11)
-        pdf.set_text_color(9, 35, 71)
-        pdf.cell(0, 7, _latin1_safe(title), ln=True)
-        pdf.set_draw_color(34, 211, 238)
-        pdf.line(14, pdf.get_y(), 202, pdf.get_y())
-        pdf.ln(2.5)
-        pdf.set_text_color(30, 41, 59)
-        pdf.set_font("Helvetica", "", 9.5)
-
-    def _kv_row(label: str, value: str) -> None:
-        pdf.set_font("Helvetica", "B", 9.5)
-        pdf.cell(48, 5.5, _latin1_safe(f"{label}:"), ln=False)
-        pdf.set_font("Helvetica", "", 9.5)
-        pdf.multi_cell(0, 5.5, _latin1_safe(value))
-
-    _section_heading("1. Engagement Overview & Commercial Terms")
-    _kv_row("Client / Org", client_org or "TBD")
-    _kv_row("Organization Type", client_type)
-    _kv_row("Decision Supported", decision_text or "TBD")
-    _kv_row("Tool / System", tool_text or "N/A")
-    _kv_row("Available Data", ", ".join(data_choice) if data_choice else "TBD")
-    _kv_row("Pricing & Terms", f"{pricing} - {fee_or_target or 'Set on scoping call'}")
-    pdf.ln(2)
-    pdf.multi_cell(0, 5.2, _latin1_safe(str(offer["desc"])))
-    pdf.ln(3)
-
-    _section_heading("2. Engagement Steps, Deliverable & Success Measure")
-    for idx, step in enumerate(offer["steps"], start=1):  # type: ignore[arg-type]
-        pdf.multi_cell(0, 5.2, _latin1_safe(f"{idx}. {step}"))
+    pdf.section_heading("1. Engagement Overview & Commercial Terms")
+    pdf.kv_row("Client / Org", client_org or "TBD")
+    pdf.kv_row("Organization Type", client_type)
+    pdf.kv_row("Decision Supported", decision_text or "TBD")
+    pdf.kv_row("Tool / System", tool_text or "N/A")
+    pdf.kv_row("Available Data", ", ".join(data_choice) if data_choice else "TBD")
+    pdf.kv_row("Pricing & Terms", f"{pricing} - {fee_or_target or 'Set on scoping call'}")
     pdf.ln(1.5)
-    _kv_row("Named Deliverable", str(offer["deliverable"]))
-    _kv_row("Measure of Success", str(offer["success"]))
-    pdf.ln(3)
+    pdf.body_text(str(offer["desc"]))
 
-    _section_heading("3. Work Breakdown Structure (WBS) & Timeline / Gantt")
-    pdf.set_font("Helvetica", "B", 8.5)
-    pdf.set_fill_color(226, 232, 240)
-    col_widths = [14, 58, 34, 18, 28, 36]
-    headers = ["WBS", "Work Package", "Owner", "Window", "Gantt", "Output"]
-    for w, h in zip(col_widths, headers):
-        pdf.cell(w, 6, _latin1_safe(h), border=1, fill=True)
-    pdf.ln()
+    pdf.section_heading("2. Engagement Steps, Deliverable & Success Measure")
+    for idx, step in enumerate(offer["steps"], start=1):  # type: ignore[arg-type]
+        pdf.body_text(f"{idx}. {step}")
+    pdf.kv_row("Named Deliverable", str(offer["deliverable"]))
+    pdf.kv_row("Measure of Success", str(offer["success"]))
+    pdf.ln(1.5)
 
-    pdf.set_font("Helvetica", "", 8.0)
-    for _, r in wbs_df.iterrows():
-        vals = [
-            str(r["WBS"]),
-            str(r["Work Package"])[:34],
-            str(r["Owner"])[:18],
-            str(r["Window"]),
-            str(r["Gantt"]),
-            str(r["Key Output"])[:22],
-        ]
-        for w, v in zip(col_widths, vals):
-            pdf.cell(w, 6, _latin1_safe(v), border=1)
-        pdf.ln()
-    pdf.ln(3)
+    pdf.section_heading("3. Work Breakdown Structure (WBS) & Timeline / Gantt")
+    pdf.render_table(wbs_df, col_widths=[14, 56, 34, 18, 28, 38])
 
-    _section_heading("4. Data Protection, Human Approval & Contact")
-    pdf.multi_cell(
-        0,
-        5.2,
-        _latin1_safe(
-            "Sensitive and private identifiers are masked while numeric values stay preserved by default for public AI review. "
-            "Unmasked real data stays local/restricted under NDA, and a named human reviewer approves outputs affecting people."
-        ),
+    pdf.section_heading("4. Data Protection & Human Approval")
+    pdf.body_text(
+        "Sensitive and private identifiers are masked while numeric values stay preserved by default for public AI review. "
+        "Unmasked real data stays local/restricted under NDA, and a named human reviewer approves outputs affecting people."
     )
-    pdf.ln(2)
-    pdf.set_font("Helvetica", "I", 8.5)
-    pdf.multi_cell(
-        0,
-        4.8,
-        _latin1_safe(
-            f"Prepared by {FOUNDER_NAME}, {FOUNDER_ROLE} - MAREC Insights | {CONTACT_EMAIL} | {CONTACT_PHONE} | marec.site"
-        ),
-    )
-
-    raw_out = pdf.output()
-    if isinstance(raw_out, (bytes, bytearray)):
-        return bytes(raw_out)
-    return str(raw_out).encode("latin-1")
+    pdf.add_disclaimer_footer()
+    return pdf.to_bytes()
 
 
 # ---------------------------------------------------------------------------
-# Offer 1: independent AI & workforce tool validation engine
+# Offer 1: independent AI & workforce tool validation engine + PDF report
 # ---------------------------------------------------------------------------
 @dataclass
 class ValidationResult:
@@ -1207,7 +1246,7 @@ def run_tool_validation(
     add("Backtest accuracy (WAPE)", None if np.isnan(wape) else wape <= wape_max,
         f"WAPE {wape}% vs limit {wape_max:.0f}%")
     add("Systematic bias", None if np.isnan(bias_pct) else abs(bias_pct) <= bias_max,
-        f"Bias {bias_pct:+.1f}% (negative = under-forecast) vs ±{bias_max:.0f}%")
+        f"Bias {bias_pct:+.1f}% (negative = under-forecast) vs +/-{bias_max:.0f}%")
     add("Fairness across groups", None if fairness_ratio is None else fairness_ratio <= fairness_max,
         "Select a group column with >= 2 groups" if fairness_ratio is None
         else f"Worst/best group error ratio {fairness_ratio}x ({worst_group} vs {best_group}) vs limit {fairness_max}x")
@@ -1230,47 +1269,109 @@ def run_tool_validation(
     )
 
 
-def build_validation_report(res: ValidationResult, tool_name: str, table_name: str, reviewer: str, lens: str) -> str:
-    checks_df = pd.DataFrame(res.checks)
+def generate_validation_pdf_bytes(
+    res: ValidationResult,
+    tool_name: str,
+    table_name: str,
+    reviewer: str,
+    lens: str,
+) -> Optional[bytes]:
+    if FPDF is None:
+        return None
+
     verdict_text = {
-        "GO": "Output met every tested threshold. Proceed with the monitoring plan below.",
-        "FIX": "One or two checks failed. Fix the flagged issues, then re-run before relying on the tool.",
-        "HOLD": "Multiple checks failed or accuracy is far outside tolerance. Do not rely on the tool yet.",
+        "GO": "GO - Output met every tested threshold. Proceed with the monitoring plan below.",
+        "FIX": "FIX - One or two checks failed. Fix the flagged issues, then re-run before relying on the tool.",
+        "HOLD": "HOLD - Multiple checks failed or accuracy is far outside tolerance. Do not rely on the tool yet.",
     }[res.verdict]
     untested = [c["Check"] for c in res.checks if c["Result"] == "Not tested"]
-    lines = [
-        f"# Independent AI & Workforce Tool Validation: {tool_name}",
-        f"- **Dataset**: `{table_name}` ({lens}), {res.n_rows} rows",
-        f"- **Named reviewer (human approval)**: {reviewer}",
-        f"- **Verdict**: **{res.verdict}**. {verdict_text}",
-        "",
-        "## Headline metrics",
-        f"- WAPE: {res.wape}% | MAPE: {res.mape}% | MAE: {res.mae} | Bias: {res.bias_pct:+.2f}%",
-        "",
-        "## Checks",
-        _df_to_md(checks_df),
-        "",
-        "## Group-level error (fairness review)",
-        _df_to_md(res.group_df) if not res.group_df.empty else "_No group column selected._",
-        "",
-        "## Monitoring plan",
-        "- Re-run this backtest on each new schedule cycle and compare against this baseline.",
-        "- Re-check bias and group error ratio monthly; escalate if any check flips to Fail.",
-        "- Keep a rollback plan: revert to the prior scheduling method if drift exceeds tolerance.",
-        "- Record version, approver and date for every tool output used in a people decision.",
-    ]
+
+    pdf = _MarecPDF(
+        doc_kicker="MAREC INSIGHTS | INDEPENDENT AI & WORKFORCE TOOL VALIDATION",
+        doc_title=f"Validation Report: {tool_name}",
+    )
+    pdf.add_branded_cover_header()
+
+    pdf.section_heading("1. Validation Summary & Verdict")
+    pdf.kv_row("Tool Validated", tool_name)
+    pdf.kv_row("Dataset & Lens", f"{table_name} ({lens}) - {res.n_rows} rows")
+    pdf.kv_row("Named Reviewer", reviewer)
+    pdf.kv_row("Overall Verdict", verdict_text)
+    pdf.kv_row("Headline Metrics", f"WAPE: {res.wape}% | MAPE: {res.mape}% | MAE: {res.mae} | Bias: {res.bias_pct:+.2f}%")
+    pdf.ln(1.5)
+
+    pdf.section_heading("2. Threshold & Governance Checks")
+    pdf.render_table(pd.DataFrame(res.checks), col_widths=[56, 26, 106])
+
+    pdf.section_heading("3. Group-Level Error (Fairness Review)")
+    if not res.group_df.empty:
+        pdf.render_table(res.group_df, col_widths=[76, 36, 38, 38])
+    else:
+        pdf.body_text("No group column selected for fairness breakdown.")
+
+    pdf.section_heading("4. Post-Validation Monitoring Plan")
+    pdf.bullet_list(
+        [
+            "Re-run this backtest on each new schedule cycle and compare against this baseline.",
+            "Re-check bias and group error ratio monthly; escalate if any check flips to Fail.",
+            "Keep a rollback plan: revert to the prior scheduling method if drift exceeds tolerance.",
+            "Record version, approver and date for every tool output used in a people decision.",
+        ]
+    )
     if untested:
-        lines += ["", f"_Not tested in this run: {', '.join(untested)}. Treat the verdict as provisional._"]
-    lines += [
-        "",
-        f"_Prepared by MAREC Insights · {FOUNDER_NAME} ({FOUNDER_ROLE}) · {CONTACT_EMAIL} · {CONTACT_PHONE} · marec.site_",
-        "_General guidance, not legal advice. Employment, privacy and labor rules vary; have counsel review policies._",
-    ]
-    return "\n".join(lines)
+        pdf.body_text(f"Note: Not tested in this run: {', '.join(untested)}. Treat the verdict as provisional.")
+
+    pdf.add_disclaimer_footer()
+    return pdf.to_bytes()
 
 
 # ---------------------------------------------------------------------------
-# Developer artifacts and 5-phase diagnostic pack
+# Tab 4: AI Safety & Vendor Checklist PDF
+# ---------------------------------------------------------------------------
+def generate_safety_checklist_pdf_bytes(
+    vendor_name: str,
+    safeguard_checks: List[Tuple[str, bool]],
+    vendor_checks: List[Tuple[str, bool]],
+    vendor_notes: str,
+) -> Optional[bytes]:
+    if FPDF is None:
+        return None
+
+    total = len(safeguard_checks) + len(vendor_checks)
+    done = sum(1 for _, ok in safeguard_checks + vendor_checks if ok)
+
+    pdf = _MarecPDF(
+        doc_kicker="MAREC INSIGHTS | AI READINESS & VENDOR GOVERNANCE CHECKLIST",
+        doc_title=f"AI Safety Checklist: {vendor_name or 'Unnamed Tool'}",
+    )
+    pdf.add_branded_cover_header()
+
+    pdf.section_heading("1. Readiness Summary")
+    pdf.kv_row("Vendor / Tool", vendor_name or "Unnamed tool")
+    pdf.kv_row("Confirmed Items", f"{done} of {total} items confirmed")
+    pdf.body_text("Open items should be resolved before any AI output is used in a people or operational decision.")
+
+    pdf.section_heading("2. Safeguards in Every Engagement")
+    sg_df = pd.DataFrame(
+        [{"Status": "Confirmed" if ok else "Open", "Safeguard": t} for t, ok in safeguard_checks]
+    )
+    pdf.render_table(sg_df, col_widths=[28, 160])
+
+    pdf.section_heading("3. Vendor Due-Diligence Questions")
+    vq_df = pd.DataFrame(
+        [{"Status": "Confirmed" if ok else "Open", "Question": q} for q, ok in vendor_checks]
+    )
+    pdf.render_table(vq_df, col_widths=[28, 160])
+
+    pdf.section_heading("4. Vendor Answers & Evidence Notes")
+    pdf.body_text(vendor_notes.strip() if vendor_notes.strip() else "None recorded.")
+
+    pdf.add_disclaimer_footer()
+    return pdf.to_bytes()
+
+
+# ---------------------------------------------------------------------------
+# Developer artifacts and 5-phase diagnostic pack + PDF report
 # ---------------------------------------------------------------------------
 def generate_dev_artifacts(
     table_name: str,
@@ -1293,8 +1394,9 @@ def generate_dev_artifacts(
 
     python_code = f"""import pandas as pd
 
-real_df = pd.read_csv("{table_name}_cleaned_real.csv")
-masked_df = pd.read_csv("{table_name}_masked_safe_{int(noise_pct)}pct_noise.csv")
+# Exported from Google Sheets as CSV or read via gspread
+real_df = pd.read_csv("{table_name}_Cleaned_Real.csv")
+masked_df = pd.read_csv("{table_name}_Masked_Safe.csv")
 
 print("Cleaned Real shape:", real_df.shape)
 print("Masked Safe shape:", masked_df.shape)
@@ -1311,8 +1413,8 @@ if "{safe_cat}" in masked_df.columns and "{safe_num}" in masked_df.columns:
     r_code = f"""library(dplyr)
 library(readr)
 
-real_df <- read_csv("{table_name}_cleaned_real.csv", show_col_types = FALSE)
-masked_df <- read_csv("{table_name}_masked_safe_{int(noise_pct)}pct_noise.csv", show_col_types = FALSE)
+real_df <- read_csv("{table_name}_Cleaned_Real.csv", show_col_types = FALSE)
+masked_df <- read_csv("{table_name}_Masked_Safe.csv", show_col_types = FALSE)
 
 if (all(c("{safe_cat}", "{safe_num}") %in% names(masked_df))) {{
   summary_tbl <- masked_df %>%
@@ -1491,37 +1593,46 @@ def build_five_phase_execution_pack(
 
     bcg_df = pd.DataFrame(bcg_rows)
 
-    md_report = "\n".join(
-        [
-            f"# MAREC Insights — 5-Phase Engagement Blueprint & Diagnostic ({table_name})",
-            f"- **Active Dataset**: {dataset_label} (Noise: {noise_pct:.0f}%)",
-            f"- **Decision Owner**: {decision_owner}",
-            f"- **Hypothesis**: {hypothesis_text}",
-            f"- **RICE Priority Score**: {rice_score}",
-            "",
-            "## 5-Phase Blueprint & Tooling Matrix (Python, R Programming, Power BI, Tableau)",
-            _df_to_md(blueprint_df),
-            "",
-            "## Phase 1: Frame the Decision",
-            _df_to_md(phase_1_df),
-            "",
-            "## Phase 2: Baseline & Environment (PESTEL, SWOT, Porter's Five Forces)",
-            _df_to_md(phase_2_df),
-            "",
-            "## Phase 3: Diagnose (Benchmarks, Hypothesis Testing, VRIN, BCG, Blue Ocean)",
-            _df_to_md(phase_3_df),
-            "",
-            _df_to_md(bcg_df) if not bcg_df.empty else "_Select segment & numeric metric for BCG table._",
-            "",
-            "## Phase 4: Decide (Cost/Benefit, Fairness Check, RICE Plan)",
-            _df_to_md(phase_4_df),
-            "",
-            "## Phase 5: Act & Monitor (Scorecard, Accuracy/Drift & Human Approval, Change Management)",
-            _df_to_md(phase_5_df),
-            "",
-            f"_Prepared by MAREC Insights · {FOUNDER_NAME} ({FOUNDER_ROLE}) · {CONTACT_EMAIL} · {CONTACT_PHONE} · marec.site_",
-        ]
-    )
+    pdf_bytes: Optional[bytes] = None
+    if FPDF is not None:
+        pdf = _MarecPDF(
+            doc_kicker="MAREC INSIGHTS | 5-PHASE PEOPLE ANALYTICS & STRATEGY DIAGNOSTIC",
+            doc_title=f"Diagnostic Report: {table_name}",
+        )
+        pdf.add_branded_cover_header()
+
+        pdf.section_heading("Executive Summary")
+        pdf.kv_row("Active Dataset", f"{table_name} ({dataset_label}, Noise: {noise_pct:.0f}%)")
+        pdf.kv_row("Decision Owner", decision_owner)
+        pdf.kv_row("Testable Hypothesis", hypothesis_text)
+        pdf.kv_row("Leading Segment", f"{top_seg} (Mean: {top_mean}, Spread: {spread_ratio}x)")
+        pdf.kv_row("RICE Priority Score", str(rice_score))
+        pdf.ln(1.5)
+
+        pdf.section_heading("5-Phase Engagement Blueprint & DS/BI Tooling")
+        pdf.render_table(blueprint_df, col_widths=[34, 34, 38, 38, 44])
+
+        pdf.section_heading("Phase 1: Frame the Decision")
+        pdf.render_table(phase_1_df, col_widths=[40, 38, 34, 76])
+
+        pdf.section_heading("Phase 2: Baseline & Environment (PESTEL, SWOT, Porter's Five Forces)")
+        pdf.render_table(phase_2_df, col_widths=[32, 34, 42, 80])
+
+        pdf.section_heading("Phase 3: Diagnose (Benchmarks, Hypothesis Testing, VRIN & Blue Ocean)")
+        pdf.render_table(phase_3_df, col_widths=[46, 34, 108])
+
+        if not bcg_df.empty:
+            pdf.section_heading("Phase 3B: BCG Matrix Positioning")
+            pdf.render_table(bcg_df, col_widths=[32, 18, 26, 26, 42, 44])
+
+        pdf.section_heading("Phase 4: Decide (Cost/Benefit, Fairness Check & RICE Plan)")
+        pdf.render_table(phase_4_df, col_widths=[46, 34, 108])
+
+        pdf.section_heading("Phase 5: Act & Monitor (Scorecard, Drift & Human Approval)")
+        pdf.render_table(phase_5_df, col_widths=[46, 34, 108])
+
+        pdf.add_disclaimer_footer()
+        pdf_bytes = pdf.to_bytes()
 
     return {
         "rice_score": rice_score,
@@ -1535,7 +1646,7 @@ def build_five_phase_execution_pack(
         "bcg_df": bcg_df,
         "phase_4_df": phase_4_df,
         "phase_5_df": phase_5_df,
-        "md_report": md_report,
+        "pdf_bytes": pdf_bytes,
     }
 
 
@@ -1554,11 +1665,11 @@ with st.sidebar:
             st.rerun()
 
     st.divider()
-    st.subheader("🔒 Privacy")
+    st.subheader("🔒 Privacy & Exports")
     st.markdown(f"**Numeric noise:** `{noise_pct}%` *(0% = numbers preserved)*")
     st.caption(
-        "Sensitive & private fields/text are masked while numeric values stay preserved by default "
-        "so the Masked Data copy can be used safely in public AI chat boxes."
+        "Datasets export directly to Google Sheets, and all reports, checklists, and proposals download as PDF. "
+        "Sensitive & private fields/text are masked while numeric values stay preserved by default."
     )
 
     st.divider()
@@ -1598,7 +1709,7 @@ st.markdown(
 <strong>management consulting</strong> turns the answer into a plan. This studio also independently validates your AI and
 scheduling tools, for hospitality and shift-based employers in Las Vegas and remote.
 </p>
-<span class="chip">Fixed-scope engagements</span>
+<span class="chip">Google Sheets &amp; PDF exports</span>
 <span class="chip">Sensitive data masked · numbers preserved</span>
 <span class="chip">Work directly with the founder</span>
 </div>
@@ -1690,12 +1801,12 @@ cat_cols = segment_candidates(cleaned_df, scorecard.pii_column_names)
 
 
 # ---------------------------------------------------------------------------
-# Tab 1: intake, masking & public AI safe review
+# Tab 1: intake, masking & Google Sheets exports
 # ---------------------------------------------------------------------------
 if view == VIEW_CLEAN:
     st.info(
-        "**What to do:** keep the Cleaned Real dataset local/restricted, and use the **Masked Data (Numbers Preserved)** "
-        "copy when sharing or pasting into public AI chat boxes—sensitive/private data is masked while numeric values stay unchanged."
+        "**What to do:** export either dataset directly to **Google Sheets** with one click. Keep Cleaned Real restricted for internal/local use, "
+        "and use **Masked Data (Numbers Preserved)** for public AI chat boxes—sensitive/private data is masked while numbers stay unchanged."
     )
     st.markdown(f"### 📋 Data Health Scorecard: `{selected_table}`")
     h1, h2, h3, h4 = st.columns(4)
@@ -1722,14 +1833,7 @@ if view == VIEW_CLEAN:
     st.markdown(f"### Comparative Review ({len(cleaned_df)} rows, {len(cleaned_df.columns)} cols — structure preserved)")
     comp_l, comp_r = st.columns(2)
     with comp_l:
-        st.markdown("#### 🧹 Cleaned & Structured Real Data (keep local / restricted)")
-        dl_button(
-            f"Download Cleaned Real CSV ({selected_table})",
-            _csv_bytes(cleaned_df),
-            f"{selected_table}_cleaned_real.csv",
-            "text/csv",
-            f"dl_real_{sig}",
-        )
+        st.markdown("#### 🧹 Cleaned & Structured Real Data (keep restricted)")
         if st.button("📊 Export Cleaned Real to Google Sheets", key=f"gs_real_btn_{sig}"):
             ok_r, msg_r, url_r = export_dataframe_to_google_sheet(
                 cleaned_df,
@@ -1748,13 +1852,6 @@ if view == VIEW_CLEAN:
     with comp_r:
         masked_hdr_note = "numbers preserved" if noise_pct == 0 else f"{noise_pct}% noise"
         st.markdown(f"#### 🔒 Masked Data — {masked_hdr_note} (safe for public AI chat)")
-        dl_button(
-            f"Download Masked CSV ({masked_hdr_note})",
-            _csv_bytes(sanitized_df),
-            f"{selected_table}_masked_safe_{noise_pct}pct_noise.csv",
-            "text/csv",
-            f"dl_fake_{sig}",
-        )
         if st.button(f"📊 Export Masked Data to Google Sheets ({masked_hdr_note})", key=f"gs_fake_btn_{sig}"):
             ok_f, msg_f, url_f = export_dataframe_to_google_sheet(
                 sanitized_df,
@@ -1794,8 +1891,8 @@ if view == VIEW_CLEAN:
     with st.expander("🛡️ How MAREC protects HR, HIPAA & IP data before public AI review"):
         st.markdown(
             "1. **Mask sensitive & private fields while keeping numbers intact.** PII, HR/payroll fields, HIPAA/medical terms, IP terms, and inline patterns are masked (`MASK_XXXXXX` / `[TAG_MASKED]`) while preserving numbers (`0%` noise by default).\n"
-            "2. **Review safely in public AI chat boxes.** Share the masked copy or brief with public AI tools without exposing personal, HR, HIPAA, or proprietary identifiers.\n"
-            "3. **Keep unmasked real data local/restricted.** Run scripts or share unmasked files only where authorized."
+            "2. **Review safely in public AI chat boxes.** Share the masked Google Sheet or brief with public AI tools without exposing personal, HR, HIPAA, or proprietary identifiers.\n"
+            "3. **Keep unmasked real data restricted.** Share unmasked Google Sheets or run scripts only where authorized."
         )
         st.write(f"- **Detected sensitive / PII columns:** {', '.join(scorecard.pii_column_names) if scorecard.pii_column_names else 'None detected'}")
         st.write(f"- **Numeric noise:** {noise_pct}% ({'numbers unchanged' if noise_pct == 0 else 'noise applied'}).")
@@ -1805,10 +1902,10 @@ if view == VIEW_CLEAN:
 
 
 # ---------------------------------------------------------------------------
-# Tab 2: Offer 1 validation
+# Tab 2: Offer 1 validation (PDF report)
 # ---------------------------------------------------------------------------
 if view == VIEW_VAL:
-    st.info("**What to do:** the app auto-detects your actuals and the tool's forecast. Read the verdict (GO, FIX or HOLD), then download the report. Try the built-in AI_Tool_Backtest sample first.")
+    st.info("**What to do:** the app auto-detects your actuals and the tool's forecast. Read the verdict (GO, FIX or HOLD), then download the **PDF** report. Try the built-in AI_Tool_Backtest sample first.")
     st.markdown("### Independent AI & Workforce Tool Validation")
     st.caption(
         "Tests a scheduling, forecasting or HR AI tool on your own actuals and work rules, then returns a "
@@ -1903,14 +2000,18 @@ if view == VIEW_VAL:
                     fig_g = px.bar(melt, x=gcol, y="Value", color="Metric", barmode="group", template="plotly_dark")
                     show_plot(fig_g, key=f"fig_val_{sig}")
 
-            report_md = build_validation_report(res, tool_name, selected_table, reviewer, lens)
-            dl_button(
-                "Download Validation Report (.md)",
-                report_md.encode("utf-8"),
-                f"marec_tool_validation_{selected_table}.md",
-                "text/markdown",
-                f"dl_val_{sig}",
-            )
+            val_pdf = generate_validation_pdf_bytes(res, tool_name, selected_table, reviewer, lens)
+            if val_pdf is not None:
+                dl_button(
+                    "📄 Download Validation Report (.pdf)",
+                    val_pdf,
+                    f"marec_tool_validation_{selected_table}.pdf",
+                    "application/pdf",
+                    f"dl_val_pdf_{sig}",
+                )
+            else:
+                st.warning("Install `fpdf2` (`pip install fpdf2`) to enable PDF report download.")
+
             st.caption(
                 "Method: backtest compares the tool's forecast with historical actuals; the rule check compares overtime "
                 "with scheduled hours; the fairness review compares error across groups. Verdict: no failures = GO; "
@@ -1919,10 +2020,10 @@ if view == VIEW_VAL:
 
 
 # ---------------------------------------------------------------------------
-# Tab 3: Offer 2 diagnostic
+# Tab 3: Offer 2 diagnostic (PDF report)
 # ---------------------------------------------------------------------------
 if view == VIEW_DIAG:
-    st.info("**What to do:** the diagnostic fills itself in. Review the five phases below, then download the report. Open “Customize” only to change the KPI, segment or hypothesis.")
+    st.info("**What to do:** the diagnostic fills itself in. Review the five phases below, then download the **PDF** report. Open “Customize” only to change the KPI, segment or hypothesis.")
     st.markdown("### 30-Day People Analytics & Strategy Diagnostic")
     st.caption("HR analytics measures what is happening, people analytics explains why, and management consulting turns both into a decision. The 30-day diagnostic covers phases 1 to 4.")
 
@@ -1976,13 +2077,17 @@ if view == VIEW_DIAG:
     )
 
     with tab_phases:
-        dl_button(
-            "Download Complete 5-Phase Diagnostic Report (.md)",
-            str(exec_pack["md_report"]).encode("utf-8"),
-            f"marec_5phase_diagnostic_{selected_table}.md",
-            "text/markdown",
-            f"dl_5p_{sig}",
-        )
+        if exec_pack["pdf_bytes"] is not None:
+            dl_button(
+                "📄 Download Complete 5-Phase Diagnostic Report (.pdf)",
+                exec_pack["pdf_bytes"],
+                f"marec_5phase_diagnostic_{selected_table}.pdf",
+                "application/pdf",
+                f"dl_5p_pdf_{sig}",
+            )
+        else:
+            st.warning("Install `fpdf2` (`pip install fpdf2`) to enable PDF report download.")
+
         st.markdown("#### 5-Phase Blueprint & Tooling Matrix (Python, R Programming, Power BI, Tableau)")
         show_df(exec_pack["blueprint_df"])
         for p in ENGAGEMENT_PHASES:
@@ -2028,10 +2133,10 @@ if view == VIEW_DIAG:
 
 
 # ---------------------------------------------------------------------------
-# Tab 4: generative AI safety + vendor checklist
+# Tab 4: generative AI safety + vendor checklist (PDF download)
 # ---------------------------------------------------------------------------
 if view == VIEW_SAFETY:
-    st.info("**What to do:** tick each item you have confirmed with the vendor, add notes, and download the checklist.")
+    st.info("**What to do:** tick each item you have confirmed with the vendor, add notes, and download the **PDF** checklist.")
     st.markdown("### Use generative AI safely")
     st.caption("In HR, HIPAA, and IP-sensitive work, AI touches protected records and decisions about people, so masking and governance come first.")
 
@@ -2057,26 +2162,17 @@ if view == VIEW_SAFETY:
     done = sum(1 for _, ok in safeguard_checks + vendor_checks if ok)
     st.progress(done / total if total else 0.0, text=f"Readiness checklist: {done} of {total} items confirmed")
 
-    checklist_md = "\n".join(
-        [
-            f"# AI Readiness & Vendor Checklist: {vendor_name or 'Unnamed tool'}",
-            "",
-            "## Safeguards",
-            *[f"- [{'x' if ok else ' '}] {t}" for t, ok in safeguard_checks],
-            "",
-            "## Vendor questions",
-            *[f"- [{'x' if ok else ' '}] {t}" for t, ok in vendor_checks],
-            "",
-            "## Notes and evidence",
-            vendor_notes or "_None recorded._",
-            "",
-            f"**Confirmed: {done} of {total}.** Open items should be resolved before an output is used in a people decision.",
-            "",
-            f"_Prepared by MAREC Insights · {FOUNDER_NAME} ({FOUNDER_ROLE}) · {CONTACT_EMAIL} · {CONTACT_PHONE} · marec.site_",
-            "_General guidance, not legal advice. Employment, privacy and labor rules vary, so have counsel review policies._",
-        ]
-    )
-    dl_button("Download Checklist (.md)", checklist_md.encode("utf-8"), "marec_ai_vendor_checklist.md", "text/markdown", "dl_checklist")
+    checklist_pdf = generate_safety_checklist_pdf_bytes(vendor_name, safeguard_checks, vendor_checks, vendor_notes)
+    if checklist_pdf is not None:
+        dl_button(
+            "📄 Download AI Readiness & Vendor Checklist (.pdf)",
+            checklist_pdf,
+            "marec_ai_vendor_checklist.pdf",
+            "application/pdf",
+            "dl_checklist_pdf",
+        )
+    else:
+        st.warning("Install `fpdf2` (`pip install fpdf2`) to enable PDF checklist download.")
 
 
 # ---------------------------------------------------------------------------
@@ -2107,7 +2203,7 @@ if view == VIEW_SCOPE:
     wbs_df = build_wbs_and_gantt(offer, decision_text, tool_text, data_choice)
 
     steps_md = "\n".join(f"{i + 1}. {s}" for i, s in enumerate(offer["steps"]))  # type: ignore[arg-type]
-    scope_md = "\n".join(
+    scope_preview_md = "\n".join(
         [
             f"# Scope of Engagement & Proposal Plan: {offer_choice}",
             f"- **Prepared by**: {FOUNDER_NAME} ({FOUNDER_ROLE}) · MAREC Insights",
@@ -2121,9 +2217,6 @@ if view == VIEW_SCOPE:
             "## Steps",
             steps_md,
             "",
-            "## Work Breakdown Structure (WBS) & Timeline / Gantt",
-            _df_to_md(wbs_df),
-            "",
             "## Named deliverable",
             str(offer["deliverable"]),
             "",
@@ -2132,8 +2225,6 @@ if view == VIEW_SCOPE:
             "",
             "## Data protection",
             "Sensitive and private identifiers are masked while numeric values stay preserved by default for public AI review. Unmasked real data stays local/restricted under NDA, and a named human reviewer approves outputs affecting people.",
-            "",
-            f"_Prepared by MAREC Insights · {FOUNDER_NAME} ({FOUNDER_ROLE}) · {CONTACT_EMAIL} · {CONTACT_PHONE} · marec.site_",
         ]
     )
 
@@ -2150,32 +2241,22 @@ if view == VIEW_SCOPE:
         wbs_df=wbs_df,
     )
 
-    d_col1, d_col2 = st.columns(2)
-    with d_col1:
-        if pdf_bytes is not None:
-            dl_button(
-                "📄 Download Scope & Proposal Plan (.pdf)",
-                pdf_bytes,
-                "marec_scope_and_proposal_plan.pdf",
-                "application/pdf",
-                "dl_scope_pdf",
-            )
-        else:
-            st.warning("Install `fpdf2` (`pip install fpdf2`) to enable one-click PDF generation.")
-    with d_col2:
+    if pdf_bytes is not None:
         dl_button(
-            "📝 Download Scope & Proposal Plan (.md)",
-            scope_md.encode("utf-8"),
-            "marec_scope_summary.md",
-            "text/markdown",
-            "dl_scope",
+            "📄 Download Scope & Proposal Plan (.pdf)",
+            pdf_bytes,
+            "marec_scope_and_proposal_plan.pdf",
+            "application/pdf",
+            "dl_scope_pdf",
         )
+    else:
+        st.warning("Install `fpdf2` (`pip install fpdf2`) to enable one-click PDF generation.")
 
     st.markdown("#### Work Breakdown Structure (WBS) & Timeline / Gantt")
     show_df(wbs_df)
 
     st.markdown("#### Proposal Preview")
-    st.markdown(scope_md)
+    st.markdown(scope_preview_md)
 
 
 # ---------------------------------------------------------------------------
