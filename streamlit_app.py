@@ -1021,12 +1021,94 @@ def _guess(cols: List[str], keys: Tuple[str, ...], default: str = "(none)") -> s
 # ---------------------------------------------------------------------------
 # MAREC Insights WBS, Gantt chart builder & proposal PDF generator
 # ---------------------------------------------------------------------------
+# Checklist per phase: (track, item as worded in the proposal, offers that recommend it)
+# Offer positions: 0 = AI tool validation, 1 = 30-day diagnostic, 2 = quarterly review
+PHASE_CHECKLIST: Dict[str, List[Tuple[str, str, Tuple[int, ...]]]] = {
+    "1": [
+        ("Consulting", "Agree the decision, owner and success measures", (0, 1, 2)),
+        ("HR Analytics", "Define each metric once", (0, 1)),
+        ("People Analytics", "Write the questions as testable hypotheses", (1,)),
+        ("Consulting", "Map stakeholders and approval steps", ()),
+    ],
+    "2": [
+        ("HR Analytics", "Audit the data and set the baseline", (0, 1, 2)),
+        ("People Analytics", "Segment the workforce to see where patterns differ", (1,)),
+        ("HR Analytics", "Mask sensitive employee data", (0, 1)),
+        ("Consulting", "SWOT review", (1,)),
+        ("Consulting", "PESTEL review", ()),
+        ("Consulting", "Porter's Five Forces review", ()),
+    ],
+    "3": [
+        ("HR Analytics", "Benchmark and trend the core metrics", (1, 2)),
+        ("People Analytics", "Test likely causes to separate them from noise", (1,)),
+        ("People Analytics", "Backtest the tool against actual results", (0, 2)),
+        ("People Analytics", "Check the tool against your scheduling and labor rules", (0,)),
+        ("Consulting", "VRIN review of options", ()),
+        ("Consulting", "BCG Matrix and Blue Ocean review", ()),
+    ],
+    "4": [
+        ("HR Analytics", "Put a cost and benefit on each option", (1,)),
+        ("People Analytics", "Check outcomes for fairness across groups", (0,)),
+        ("People Analytics", "Model scenarios and risk", (1,)),
+        ("Consulting", "Rank options and write the action plan", (1, 2)),
+        ("Consulting", "Give a go, fix or hold verdict", (0,)),
+    ],
+    "5": [
+        ("HR Analytics", "Deliver a scorecard and dashboard", (1, 2)),
+        ("Consulting", "Present a leadership readout", (0, 1, 2)),
+        ("People Analytics", "Provide an accuracy and drift monitoring plan", (0,)),
+        ("People Analytics", "Re-check accuracy and drift, with human approval", (2,)),
+        ("Consulting", "Support change management and review results", ()),
+    ],
+}
+
+PROPOSAL_TOOLS: List[str] = ["Power BI", "Tableau", "Excel", "Python", "R", "SQL"]
+METHODS_NOTE = (
+    "MAREC Insights selects methods and tools based on the client's question and data. "
+    "Methods not listed in this proposal are not separate deliverables."
+)
+
+
+def parse_added_items(text: str) -> Tuple[Dict[str, List[str]], List[str]]:
+    """Reads lines such as '2: Review shift-bid rules'. Returns items by phase and unreadable lines."""
+    items: Dict[str, List[str]] = {n: [] for n in PHASE_CHECKLIST}
+    skipped: List[str] = []
+    for raw in (text or "").splitlines():
+        line = raw.strip().lstrip("-*• ").replace("**", "")
+        if not line:
+            continue
+        match = re.match(r"^(?:phase\s*)?([1-5])\s*[:.)\-]\s*(.+)$", line, re.IGNORECASE)
+        if match:
+            items[match.group(1)].append(match.group(2).strip()[:90])
+        else:
+            skipped.append(line)
+    return items, skipped
+
+
+def build_ai_prompt(offer: Dict[str, object], org_type: str, decision: str, tool: str,
+                    data_choice: List[str], selected: Dict[str, List[str]]) -> str:
+    current = "\n".join(
+        f"Phase {p['phase_num']} ({p['title']}): {'; '.join(selected[p['phase_num']]) or 'nothing yet'}"
+        for p in ENGAGEMENT_PHASES
+    )
+    return (
+        "You are helping a hospitality workforce consultant scope a client proposal.\n"
+        f"Offer: {offer['name']}\nClient type: {org_type}\n"
+        f"Decision supported: {decision or 'not yet defined'}\nTool in scope: {tool or 'none'}\n"
+        f"Data available: {', '.join(data_choice) or 'not yet confirmed'}\n\n"
+        f"Current scope:\n{current}\n\n"
+        "Suggest up to one more work item per phase, only where it clearly helps this decision and fits the offer. "
+        "Use plain words, under 12 words each. Reply with lines only, in the form '2: item'."
+    )
+
+
 def build_marec_wbs_and_schedule(
     offer: Dict[str, object],
     decision_text: str,
     tool_text: str,
     data_choice: List[str],
     start_date: Optional[date] = None,
+    selected: Optional[Dict[str, List[str]]] = None,
 ) -> Tuple[pd.DataFrame, pd.DataFrame]:
     """Returns (wbs_df, gantt_df). Both come from one calendar-day schedule so they always agree."""
     total_days = int(offer.get("duration_days", int(offer.get("duration_weeks", 4)) * 7))
@@ -1037,13 +1119,10 @@ def build_marec_wbs_and_schedule(
     # One entry per MAREC engagement phase: (practice lead, share of schedule, phase deliverable)
     plan = [
         ("Consulting + People Analytics", 0.15,
-         f"Decision charter, metric definitions and hypotheses for: {decision_text or offer['name']}"),
-        ("HR Analytics + Consulting", 0.25,
-         f"Data audit and baseline from {data_txt}; PESTEL, SWOT and Five Forces summary"),
-        ("People Analytics", 0.25,
-         f"Benchmarks, trends and tested root causes for {tool_txt}"),
-        ("Management Consulting", 0.20,
-         "RICE-ranked options with cost, benefit, scenarios and fairness checks"),
+         f"Agreed scope for: {decision_text or offer['name']}"),
+        ("HR Analytics + Consulting", 0.25, f"Current-state summary from {data_txt}"),
+        ("People Analytics", 0.25, f"Findings for {tool_txt}"),
+        ("Management Consulting", 0.20, "Recommendations for leadership decision"),
         ("Founder + Named Reviewer", 0.15, str(offer["deliverable"])),
     ]
 
@@ -1058,9 +1137,7 @@ def build_marec_wbs_and_schedule(
         wbs_rows.append({
             "WBS": wbs_id,
             "Phase": package,
-            "HR Analytics": phase["hr_analytics"],
-            "People Analytics": phase["people_analytics"],
-            "Consulting": phase["consulting"],
+            "Included work": "\n".join((selected or {}).get(phase["phase_num"], [])),
             "Window": f"W{first_wk}" if first_wk == last_wk else f"W{first_wk}-W{last_wk}",
             "Deliverable": deliverable,
         })
@@ -1112,38 +1189,48 @@ def build_gantt_png(gantt_df: pd.DataFrame) -> bytes:
 
 
 def build_wbs_png(offer_name: str, wbs_df: pd.DataFrame) -> bytes:
-    fig = Figure(figsize=(10, 6.6))
+    # Box heights follow the checked items, so the chart grows or shrinks with the scope.
+    columns = []
+    for row in wbs_df.to_dict("records"):
+        number = row["WBS"].split(".")[0]
+        items = [x for x in row["Included work"].split("\n") if x]
+        columns.append([
+            textwrap.wrap(f"{number}.{i}  {item}".replace("$", "\\$"), 22) for i, item in enumerate(items, 1)
+        ])
+    line_h, pad, gap = 2.1, 2.4, 1.8
+    tallest = max([sum(len(t) * line_h + pad + gap for t in col) for col in columns] + [10])
+    height = 28 + tallest
+
+    fig = Figure(figsize=(10, height / 10))
     ax = fig.subplots()
     ax.set_xlim(0, 100)
-    ax.set_ylim(0, 72)
+    ax.set_ylim(0, height)
     ax.axis("off")
 
     def box(cx, cy, w, h, text, fill, color="white", size=8.5, bold=False):
         ax.add_patch(FancyBboxPatch((cx - w / 2, cy - h / 2), w, h, boxstyle="round,pad=0,rounding_size=1",
                                     facecolor=fill, edgecolor="#0891B2", linewidth=1))
         ax.text(cx, cy, text, ha="center", va="center", fontsize=size, color=color,
-                fontweight="bold" if bold else "normal", linespacing=1.35)
+                fontweight="bold" if bold else "normal", linespacing=1.3)
 
     def line(xs, ys):
         ax.plot(xs, ys, color="#94A3B8", linewidth=1, zorder=0)
 
     centers = [10, 30, 50, 70, 90]
-    box(50, 67, 66, 7, textwrap.fill(offer_name, 60), "#092347", size=11.5, bold=True)
-    line([50, 50], [63.5, 60])
-    line([centers[0], centers[-1]], [60, 60])
-    for cx, row in zip(centers, wbs_df.to_dict("records")):
+    box(50, height - 5, 66, 7, textwrap.fill(offer_name, 60), "#092347", size=11.5, bold=True)
+    line([50, 50], [height - 8.5, height - 12])
+    line([centers[0], centers[-1]], [height - 12, height - 12])
+    for cx, row, col in zip(centers, wbs_df.to_dict("records"), columns):
         number = row["WBS"].split(".")[0]
-        line([cx, cx], [60, 56])
-        box(cx, 50.5, 18.6, 11, f"PHASE {number}\n{textwrap.fill(row['Phase'], 17)}", "#0E5A8A", size=9, bold=True)
-        line([cx - 9.3, cx - 9.3], [50.5, 7])
-        for j, track in enumerate(("HR Analytics", "People Analytics", "Consulting")):
-            y = 36.5 - j * 14.5
-            line([cx - 9.3, cx - 8], [y, y])
-            box(cx + 0.7, y, 17.6, 13, "", "#F1F5F9")
-            ax.text(cx + 0.7, y + 4.6, f"{number}.{j + 1} {track}", ha="center", va="center",
-                    fontsize=7.4, fontweight="bold", color="#0E5A8A")
-            ax.text(cx + 0.7, y - 1.4, textwrap.fill(row[track], 22), ha="center", va="center",
-                    fontsize=7.4, color="#0F172A", linespacing=1.3)
+        line([cx, cx], [height - 12, height - 16])
+        box(cx, height - 21, 18.6, 10, f"PHASE {number}\n{textwrap.fill(row['Phase'], 17)}", "#0E5A8A", size=9, bold=True)
+        y = height - 26 - gap
+        for task in col:
+            h = len(task) * line_h + pad
+            line([cx - 9.3, cx - 9.3], [height - 26, y - h / 2])
+            line([cx - 9.3, cx - 8], [y - h / 2, y - h / 2])
+            box(cx + 0.7, y - h / 2, 17.6, h, "\n".join(task), "#F1F5F9", color="#0F172A", size=7.4)
+            y -= h + gap
     return _fig_png(fig)
 
 
@@ -1195,6 +1282,7 @@ def generate_proposal_pdf_bytes(
     wbs_png: bytes,
     gantt_png: bytes,
     signature_png: Optional[bytes],
+    tools: Optional[List[str]] = None,
 ) -> Optional[bytes]:
     if FPDF is None:
         return None
@@ -1236,23 +1324,26 @@ def generate_proposal_pdf_bytes(
     pdf.ln(2)
 
     heading("2. Our 5-Phase Approach", need=75)
-    pdf.body_text("Every phase combines three tracks: HR analytics, people analytics and management consulting.")
-    table([["Phase", "HR Analytics", "People Analytics", "Consulting"]] + [
-        [f"{p['phase_num']}. {p['title']}", p["hr_analytics"], p["people_analytics"], p["consulting"]]
-        for p in ENGAGEMENT_PHASES
-    ], (32, 40, 46, 46))
+    table([["Phase", "Included work"]] + [
+        [f"{r['WBS'].split('.')[0]}. {r['Phase']}", "\n".join(f"- {x}" for x in r["Included work"].split("\n") if x) or "To be defined"]
+        for r in wbs_df.to_dict("records")
+    ], (40, 124))
+    if tools:
+        pdf.kv_row("Tools", ", ".join(tools))
     pdf.kv_row("Final deliverable", str(offer["deliverable"]))
     pdf.kv_row("Measure of success", str(offer["success"]))
-    pdf.ln(2)
+    pdf.ln(1.5)
+    pdf.body_text(METHODS_NOTE)
 
     pdf.add_page()
     pdf.section_heading("3. Work Breakdown Structure by Phase")
-    pdf.image(io.BytesIO(wbs_png), x=pdf.l_margin, w=pdf.epw)
+    wbs_w, wbs_h = Image.open(io.BytesIO(wbs_png)).size
+    draw_w = min(pdf.epw, 170.0 * wbs_w / wbs_h)  # never taller than 170 mm
+    pdf.image(io.BytesIO(wbs_png), x=pdf.l_margin + (pdf.epw - draw_w) / 2, w=draw_w)
     pdf.ln(3)
-    table([["Phase", "Phase deliverable", "Tools"]] + [
-        [f"{p['phase_num']}. {p['title']}", d, re.sub(r"\s*\([^)]*\)", "", p["tools"]).replace("\u00b7", ",").replace(" ,", ",")]
-        for p, d in zip(ENGAGEMENT_PHASES, wbs_df["Deliverable"])
-    ], (32, 82, 50))
+    table([["Phase", "Phase deliverable", "Weeks"]] + [
+        [f"{r['WBS'].split('.')[0]}. {r['Phase']}", r["Deliverable"], r["Window"]] for r in wbs_df.to_dict("records")
+    ], (40, 106, 18))
 
     heading("4. Project Timeline by Phase (Gantt Chart)", need=115)
     pdf.image(io.BytesIO(gantt_png), x=pdf.l_margin, w=pdf.epw)
@@ -1925,6 +2016,11 @@ else:
 raw_table_df = sources_map[selected_table]
 
 st.markdown("### Step 2 · What do you want to do?")
+# Keep checklist ticks when switching tasks or offers
+for _k in list(st.session_state.keys()):
+    if str(_k).startswith(("chk_", "cust_")):
+        st.session_state[_k] = st.session_state[_k]
+
 view = st.radio(
     "Choose a task",
     [VIEW_CLEAN, VIEW_VAL, VIEW_DIAG, VIEW_SAFETY, VIEW_SCOPE, VIEW_CHECK, VIEW_DEV],
@@ -2400,12 +2496,51 @@ if view == VIEW_SCOPE:
             if fee_amount:
                 m2.metric("Value ÷ fee", f"{saving / fee_amount:.1f}x")
 
-    wbs_df, gantt_df = build_marec_wbs_and_schedule(offer, decision_text, tool_text, data_choice, kickoff_date)
+    st.markdown("#### 5-Phase checklist: tick what goes into the proposal")
+    st.caption("⭐ = recommended for this offer (already ticked). Only ticked and added items appear in the proposal.")
+    position = [str(o["name"]) for o in OFFERS].index(offer_choice)
+    if st.button("↺ Reset to recommended", key="reset_checklist"):
+        for num, options in PHASE_CHECKLIST.items():
+            for i, (_, _, rec) in enumerate(options):
+                st.session_state[f"chk_{position}_{num}_{i}"] = position in rec
+
+    selected: Dict[str, List[str]] = {}
+    for phase in ENGAGEMENT_PHASES:
+        num = phase["phase_num"]
+        selected[num] = []
+        with st.expander(f"Phase {num}: {phase['title']}", expanded=True):
+            for i, (track, label, rec) in enumerate(PHASE_CHECKLIST[num]):
+                key = f"chk_{position}_{num}_{i}"
+                st.session_state.setdefault(key, position in rec)
+                star = "⭐ " if position in rec else ""
+                if st.checkbox(f"{star}{label}  ·  _{track}_", key=key):
+                    selected[num].append(label)
+
+    with st.expander("🤖 AI recommendations (optional)"):
+        st.markdown("**1.** Copy this prompt into your AI chat. It leaves out the client's name, but check the decision and tool text first.")
+        st.code(build_ai_prompt(offer, client_type, decision_text, tool_text, data_choice, selected), language="text")
+        st.markdown("**2.** Paste the suggestions you want to keep below, one per line, starting with the phase number.")
+        added_text = st.text_area("Items to add", key=f"cust_{position}", placeholder="2: Review shift-bid and seniority rules")
+    added, skipped = parse_added_items(added_text)
+    for num, extra in added.items():
+        selected[num] += extra
+    if skipped:
+        st.warning("Not added (start each line with a phase number 1-5): " + "; ".join(skipped))
+
+    total_items = sum(len(v) for v in selected.values())
+    limit = 12 if position == 0 else 16
+    empty = [n for n, v in selected.items() if not v]
+    st.metric("Work items in this proposal", total_items)
+    if total_items > limit:
+        st.warning(f"That is a lot to commit to for this offer. Consider keeping it to {limit} or fewer.")
+    if empty:
+        st.warning(f"Phase {', '.join(empty)} has nothing ticked.")
+    tools_choice = st.multiselect("Software to name in the proposal (optional)", PROPOSAL_TOOLS, default=["Power BI"], key="sc_tools")
+
+    wbs_df, gantt_df = build_marec_wbs_and_schedule(offer, decision_text, tool_text, data_choice, kickoff_date, selected)
     wbs_png = build_wbs_png(offer_choice, wbs_df)
     gantt_png = build_gantt_png(gantt_df)
 
-    st.markdown("#### 5-Phase Approach")
-    show_df(wbs_df[["WBS", "Phase", "HR Analytics", "People Analytics", "Consulting"]])
     st.markdown("#### Work Breakdown Structure by Phase")
     st.image(wbs_png)
     st.markdown("#### Gantt Chart by Phase")
@@ -2425,7 +2560,7 @@ if view == VIEW_SCOPE:
     if apply_signature and passcode:
         unlocked = st.text_input("Signer passcode", type="password", key="sc_pass") == passcode
 
-    missing = [label for label, ok in (("client name", bool(client_org.strip())), ("fee", fee_amount > 0)) if not ok]
+    missing = [label for label, ok in (("client name", bool(client_org.strip())), ("fee", fee_amount > 0), ("work items for every phase", not empty)) if not ok]
     signature_png = None
     if apply_signature:
         if missing:
@@ -2455,6 +2590,7 @@ if view == VIEW_SCOPE:
         wbs_png=wbs_png,
         gantt_png=gantt_png,
         signature_png=signature_png,
+        tools=tools_choice,
     )
 
     slug = re.sub(r"[^A-Za-z0-9]+", "_", client_org).strip("_") or "Client"
