@@ -501,7 +501,7 @@ OFFERS: List[Dict[str, object]] = [
     {
         "tag": "Offer 2",
         "name": "30-Day People Analytics & Strategy Diagnostic",
-        "desc": "Measures where the workforce stands, tests the questions leadership is asking and leaves a ranked action plan (covers engagement phases 1–4).",
+        "desc": "Measures where the workforce stands, tests the questions leadership is asking and leaves a ranked action plan.",
         "duration_weeks": 4,
         "duration_days": 30,
         "steps": [
@@ -1033,42 +1033,39 @@ def build_marec_wbs_and_schedule(
     data_txt = ", ".join(data_choice) if data_choice else "client exports"
     tool_txt = tool_text or "the target workflow"
 
-    specs = [
-        ("1.0", "Frame the Decision", "Consulting + People Analytics", 0.15,
-         ["Kickoff and decision charter", "Metric definitions", "Testable hypotheses"],
-         f"Decision charter and success measures for: {decision_text or offer['name']}"),
-        ("2.0", "Data Audit & Masking", "Data Science & HR Analytics", 0.25,
-         ["Collect data exports", "Clean and audit data", "Mask sensitive fields"],
-         f"Data health scorecard and masked copy of {data_txt}"),
-        ("3.0", "Diagnose & Test", "People Analytics & Consulting", 0.25,
-         ["Baseline and segments", "Backtest and fairness checks", "Root-cause analysis"],
-         f"Findings with evidence for {tool_txt}"),
-        ("4.0", "Scenarios & Action Plan", "Management Consulting", 0.20,
-         ["Cost and benefit scenarios", "RICE ranking", "Owners and approval gates"],
-         "Ranked action plan with cost, impact and owners"),
-        ("5.0", "Readout & Monitoring", "Founder + Named Reviewer", 0.15,
-         ["Executive readout", "Scorecard handover", "Drift and review plan"],
-         str(offer["deliverable"])),
+    # One entry per MAREC engagement phase: (practice lead, share of schedule, phase deliverable)
+    plan = [
+        ("Consulting + People Analytics", 0.15,
+         f"Decision charter, metric definitions and hypotheses for: {decision_text or offer['name']}"),
+        ("HR Analytics + Consulting", 0.25,
+         f"Data audit and baseline from {data_txt}; PESTEL, SWOT and Five Forces summary"),
+        ("People Analytics", 0.25,
+         f"Benchmarks, trends and tested root causes for {tool_txt}"),
+        ("Management Consulting", 0.20,
+         "RICE-ranked options with cost, benefit, scenarios and fairness checks"),
+        ("Founder + Named Reviewer", 0.15, str(offer["deliverable"])),
     ]
 
     wbs_rows, gantt_rows = [], []
     done, cumulative = 0, 0.0
-    for wbs_id, package, practice, weight, tasks, deliverable in specs:
+    for phase, (practice, weight, deliverable) in zip(ENGAGEMENT_PHASES, plan):
+        wbs_id, package = f"{phase['phase_num']}.0", phase["title"]
         cumulative += weight
         end_day = min(total_days, max(done + 1, round(total_days * cumulative)))
         start, finish = anchor + timedelta(days=done), anchor + timedelta(days=end_day - 1)
         first_wk, last_wk = done // 7 + 1, (end_day - 1) // 7 + 1
-        major = wbs_id.split(".")[0]
         wbs_rows.append({
             "WBS": wbs_id,
-            "Work Package": package,
-            "Tasks": "; ".join(f"{major}.{i} {t}" for i, t in enumerate(tasks, 1)),
+            "Phase": package,
+            "HR Analytics": phase["hr_analytics"],
+            "People Analytics": phase["people_analytics"],
+            "Consulting": phase["consulting"],
             "Window": f"W{first_wk}" if first_wk == last_wk else f"W{first_wk}-W{last_wk}",
             "Deliverable": deliverable,
         })
         gantt_rows.append({
             "WBS": wbs_id,
-            "Task": f"{wbs_id} {package}",
+            "Task": f"Phase {phase['phase_num']}: {package}",
             "Practice": practice,
             "Start": pd.Timestamp(start),
             "Finish": pd.Timestamp(finish) + pd.Timedelta(days=1),
@@ -1114,34 +1111,38 @@ def build_gantt_png(gantt_df: pd.DataFrame) -> bytes:
 
 
 def build_wbs_png(offer_name: str, wbs_df: pd.DataFrame) -> bytes:
-    fig = Figure(figsize=(10, 5.2))
+    fig = Figure(figsize=(10, 6.6))
     ax = fig.subplots()
     ax.set_xlim(0, 100)
-    ax.set_ylim(0, 60)
+    ax.set_ylim(0, 72)
     ax.axis("off")
 
     def box(cx, cy, w, h, text, fill, color="white", size=8.5, bold=False):
         ax.add_patch(FancyBboxPatch((cx - w / 2, cy - h / 2), w, h, boxstyle="round,pad=0,rounding_size=1",
                                     facecolor=fill, edgecolor="#0891B2", linewidth=1))
         ax.text(cx, cy, text, ha="center", va="center", fontsize=size, color=color,
-                fontweight="bold" if bold else "normal", linespacing=1.3)
+                fontweight="bold" if bold else "normal", linespacing=1.35)
 
     def line(xs, ys):
         ax.plot(xs, ys, color="#94A3B8", linewidth=1, zorder=0)
 
     centers = [10, 30, 50, 70, 90]
-    box(50, 55, 62, 7, textwrap.fill(offer_name, 60), "#092347", size=11, bold=True)
-    line([50, 50], [51.5, 47])
-    line([centers[0], centers[-1]], [47, 47])
+    box(50, 67, 66, 7, textwrap.fill(offer_name, 60), "#092347", size=11.5, bold=True)
+    line([50, 50], [63.5, 60])
+    line([centers[0], centers[-1]], [60, 60])
     for cx, row in zip(centers, wbs_df.to_dict("records")):
-        line([cx, cx], [47, 43])
-        box(cx, 38.5, 18, 9, f"{row['WBS']}\n{textwrap.fill(row['Work Package'], 17)}", "#0E5A8A", size=8.8, bold=True)
-        line([cx - 8, cx - 8], [34, 7])
-        for j, task in enumerate(row["Tasks"].split("; ")):
-            y = 27 - j * 10
-            line([cx - 8, cx - 7], [y, y])
-            number, label = task.split(" ", 1)
-            box(cx + 1, y, 16, 8.4, f"{number}\n{textwrap.fill(label, 17)}", "#F1F5F9", color="#0F172A", size=7.8)
+        number = row["WBS"].split(".")[0]
+        line([cx, cx], [60, 56])
+        box(cx, 50.5, 18.6, 11, f"PHASE {number}\n{textwrap.fill(row['Phase'], 17)}", "#0E5A8A", size=9, bold=True)
+        line([cx - 9.3, cx - 9.3], [50.5, 7])
+        for j, track in enumerate(("HR Analytics", "People Analytics", "Consulting")):
+            y = 36.5 - j * 14.5
+            line([cx - 9.3, cx - 8], [y, y])
+            box(cx + 0.7, y, 17.6, 13, "", "#F1F5F9")
+            ax.text(cx + 0.7, y + 4.6, f"{number}.{j + 1} {track}", ha="center", va="center",
+                    fontsize=7.4, fontweight="bold", color="#0E5A8A")
+            ax.text(cx + 0.7, y - 1.4, textwrap.fill(row[track], 22), ha="center", va="center",
+                    fontsize=7.4, color="#0F172A", linespacing=1.3)
     return _fig_png(fig)
 
 
@@ -1233,31 +1234,41 @@ def generate_proposal_pdf_bytes(
     pdf.kv_row("Data to be provided", ", ".join(data_choice) if data_choice else "To be confirmed")
     pdf.ln(2)
 
-    heading("2. Scope, Deliverable & Success Measure")
-    pdf.bullet_list([str(s) for s in offer["steps"]])  # type: ignore[union-attr]
-    pdf.kv_row("Deliverable", str(offer["deliverable"]))
+    heading("2. Our 5-Phase Approach", need=75)
+    pdf.body_text("Every phase combines three tracks: HR analytics, people analytics and management consulting.")
+    table([["Phase", "HR Analytics", "People Analytics", "Consulting"]] + [
+        [f"{p['phase_num']}. {p['title']}", p["hr_analytics"], p["people_analytics"], p["consulting"]]
+        for p in ENGAGEMENT_PHASES
+    ], (32, 40, 46, 46))
+    pdf.kv_row("Final deliverable", str(offer["deliverable"]))
     pdf.kv_row("Measure of success", str(offer["success"]))
     pdf.ln(2)
 
-    heading("3. Client Responsibilities & Exclusions")
+    pdf.add_page()
+    pdf.section_heading("3. Work Breakdown Structure by Phase")
+    pdf.image(io.BytesIO(wbs_png), x=pdf.l_margin, w=pdf.epw)
+    pdf.ln(3)
+    table([["Phase", "Phase deliverable", "Tools"]] + [
+        [f"{p['phase_num']}. {p['title']}", d, re.sub(r"\s*\([^)]*\)", "", p["tools"]).replace("\u00b7", ",").replace(" ,", ",")]
+        for p, d in zip(ENGAGEMENT_PHASES, wbs_df["Deliverable"])
+    ], (32, 82, 50))
+
+    heading("4. Project Timeline by Phase (Gantt Chart)", need=115)
+    pdf.image(io.BytesIO(gantt_png), x=pdf.l_margin, w=pdf.epw)
+    pdf.ln(3)
+    sched = gantt_df[["Task", "Start Date", "Target End", "Duration (Days)"]].astype(str).values.tolist()
+    table([["Phase", "Start", "End", "Days"]] + sched, (80, 30, 30, 15))
+
+    heading("5. Client Responsibilities & Exclusions", need=40)
+    exclusions = "Not included: legal advice, software licenses, system implementation or staffing placement."
+    if "Quarterly" not in str(offer["name"]):
+        exclusions += " Monitoring after the final readout is scoped separately."
     pdf.bullet_list([
         "Name one decision owner and one data contact.",
         "Provide the data exports and access within 3 business days of the start date; later delivery moves the schedule.",
         "Review drafts within 3 business days.",
-        "Not included: legal advice, software licenses, system implementation or staffing placement.",
+        exclusions,
     ])
-
-    pdf.add_page()
-    pdf.section_heading("4. Work Breakdown Structure")
-    pdf.image(io.BytesIO(wbs_png), x=pdf.l_margin, w=pdf.epw)
-    pdf.ln(3)
-    table([["WBS", "Work package", "Deliverable"]] + wbs_df[["WBS", "Work Package", "Deliverable"]].values.tolist(), (10, 35, 105))
-
-    heading("5. Project Timeline (Gantt Chart)", need=110)
-    pdf.image(io.BytesIO(gantt_png), x=pdf.l_margin, w=pdf.epw)
-    pdf.ln(3)
-    sched = gantt_df[["Task", "Start Date", "Target End", "Duration (Days)"]].astype(str).values.tolist()
-    table([["Work package", "Start", "End", "Days"]] + sched, (80, 30, 30, 15))
 
     heading("6. Investment", need=35)
     pdf.kv_row("Professional fee", fee_text)
@@ -2392,9 +2403,11 @@ if view == VIEW_SCOPE:
     wbs_png = build_wbs_png(offer_choice, wbs_df)
     gantt_png = build_gantt_png(gantt_df)
 
-    st.markdown("#### Work Breakdown Structure")
+    st.markdown("#### 5-Phase Approach")
+    show_df(wbs_df[["WBS", "Phase", "HR Analytics", "People Analytics", "Consulting"]])
+    st.markdown("#### Work Breakdown Structure by Phase")
     st.image(wbs_png)
-    st.markdown("#### Gantt Chart")
+    st.markdown("#### Gantt Chart by Phase")
     st.image(gantt_png)
     with st.expander("WBS and schedule tables"):
         show_df(wbs_df)
