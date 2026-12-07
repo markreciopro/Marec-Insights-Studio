@@ -6,8 +6,9 @@ import io
 import json
 import os
 import re
+import textwrap
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from functools import lru_cache
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -17,13 +18,8 @@ import numpy as np
 import pandas as pd
 import plotly.express as px
 import streamlit as st
-
-try:
-    import gspread
-    from google.oauth2.service_account import Credentials
-except Exception:
-    gspread = None
-    Credentials = None
+from matplotlib.figure import Figure
+from matplotlib.patches import FancyBboxPatch
 
 try:
     from fpdf import FPDF
@@ -50,6 +46,8 @@ LOGO_URL = (
     "https://raw.githubusercontent.com/markreciopro/marec_insights/main/"
     "da6f48_ac636927f1fd4856b1f0515eaa8435e5~mv2.png"
 )
+SIGNATURE_PATH = APP_DIR / "assets" / "signature.png"
+SIGNATURE_URL = "https://raw.githubusercontent.com/markreciopro/marec_insights/main/signature.png"
 SITE_URL = "https://marec.site"
 LINKEDIN_URL = "https://www.linkedin.com/in/marecio/"
 GUIDE_URL = "https://raw.githubusercontent.com/markreciopro/marec_insights/main/docs/app.pdf"
@@ -57,6 +55,7 @@ FOUNDER_NAME = "Mark Anthony Recio, MBA"
 FOUNDER_ROLE = "Founder & Principal Consultant"
 CONTACT_EMAIL = "mark.recio@marec.site"
 CONTACT_PHONE = "(702) 763-2573"
+TAGLINE = "Revenue up, labor down. This is the goal."
 
 
 @lru_cache(maxsize=1)
@@ -107,7 +106,7 @@ def logo_image(max_px: int = 256):
 
 
 st.set_page_config(
-    page_title="MAREC Insights Studio — People Analytics, AI Validation & Decision Studio",
+    page_title="Marec Insights Studio — People Analytics, AI Validation & Decision Studio",
     page_icon=logo_image(64) or "🦜",
     layout="wide",
 )
@@ -172,7 +171,7 @@ st.markdown(
 
 
 # ---------------------------------------------------------------------------
-# Streamlit version-safe helpers
+# Streamlit version-safe helpers & open-source exporters (.xlsx, .pdf)
 # ---------------------------------------------------------------------------
 def show_df(df: pd.DataFrame) -> None:
     try:
@@ -207,7 +206,7 @@ def _excel_sheet_safe_name(raw_name: str) -> str:
 
 
 def build_excel_bytes(sheets: Dict[str, pd.DataFrame]) -> Optional[bytes]:
-    """Builds a downloadable .xlsx workbook from {sheet_name: dataframe}."""
+    """Builds a downloadable .xlsx workbook (via pandas + openpyxl) from {sheet_name: dataframe}."""
     buf = io.BytesIO()
     try:
         with pd.ExcelWriter(buf, engine="openpyxl") as writer:
@@ -224,101 +223,7 @@ def build_excel_bytes(sheets: Dict[str, pd.DataFrame]) -> Optional[bytes]:
 
 
 # ---------------------------------------------------------------------------
-# Google Sheets export helper (service account via secrets or local file)
-# ---------------------------------------------------------------------------
-def _load_gcp_service_account_info() -> Optional[dict]:
-    try:
-        if "gcp_service_account" in st.secrets:
-            sec = st.secrets["gcp_service_account"]
-            return dict(sec) if not isinstance(sec, str) else json.loads(sec)
-    except Exception:
-        pass
-
-    candidate_paths = [
-        APP_DIR / "gcp_service_account.json",
-        APP_DIR / ".streamlit" / "gcp_service_account.json",
-    ]
-    env_path = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS", "").strip()
-    if env_path:
-        candidate_paths.insert(0, Path(env_path))
-
-    for p in candidate_paths:
-        if p.exists():
-            try:
-                return json.loads(p.read_text(encoding="utf-8"))
-            except Exception:
-                continue
-    return None
-
-
-def has_gsheets_credentials() -> bool:
-    return gspread is not None and Credentials is not None and _load_gcp_service_account_info() is not None
-
-
-def export_dataframe_to_google_sheet(
-    df: pd.DataFrame,
-    sheet_title: str,
-    folder_id: Optional[str] = None,
-) -> Tuple[bool, str, Optional[str]]:
-    """Creates a Google Sheet and writes `df` into it. Returns (ok, message, url)."""
-    if gspread is None or Credentials is None:
-        return (
-            False,
-            "Google Sheets packages (`gspread`, `google-auth`) are not installed. Use the `.xlsx` download button above.",
-            None,
-        )
-
-    sa_info = _load_gcp_service_account_info()
-    if not sa_info:
-        return (
-            False,
-            "No Google service account configured yet. Use `.xlsx` above for instant download, or add `[gcp_service_account]` in `.streamlit/secrets.toml`.",
-            None,
-        )
-
-    try:
-        scopes = [
-            "https://www.googleapis.com/auth/spreadsheets",
-            "https://www.googleapis.com/auth/drive",
-        ]
-        creds = Credentials.from_service_account_info(sa_info, scopes=scopes)
-        client = gspread.authorize(creds)
-
-        clean_folder = (folder_id or "").strip() or None
-        spreadsheet = client.create(sheet_title, folder_id=clean_folder)
-        worksheet = spreadsheet.sheet1
-        worksheet.resize(rows=max(len(df) + 2, 10), cols=max(len(df.columns) + 1, 5))
-
-        safe_df = df.copy()
-        for col in safe_df.columns:
-            if pd.api.types.is_datetime64_any_dtype(safe_df[col]):
-                safe_df[col] = safe_df[col].dt.strftime("%Y-%m-%d %H:%M:%S")
-
-        header_row = [str(c) for c in safe_df.columns]
-        data_rows: List[List[object]] = []
-        for _, row in safe_df.iterrows():
-            formatted_row: List[object] = []
-            for v in row:
-                if pd.isna(v):
-                    formatted_row.append("")
-                elif isinstance(v, (np.integer, int)):
-                    formatted_row.append(int(v))
-                elif isinstance(v, (np.floating, float)):
-                    formatted_row.append(0.0 if not np.isfinite(v) else float(v))
-                elif isinstance(v, (np.bool_, bool)):
-                    formatted_row.append(bool(v))
-                else:
-                    formatted_row.append(str(v))
-            data_rows.append(formatted_row)
-
-        worksheet.update(values=[header_row] + data_rows, range_name="A1")
-        return True, f"Created Google Sheet '{sheet_title}' ({len(safe_df)} rows).", spreadsheet.url
-    except Exception as exc:
-        return False, f"Google Sheets export failed: {exc}", None
-
-
-# ---------------------------------------------------------------------------
-# Branded PDF generation helpers (all documents export as PDF)
+# Branded PDF generation helpers (via open-source fpdf2)
 # ---------------------------------------------------------------------------
 def _latin1_safe(text: str) -> str:
     replacements = {
@@ -434,7 +339,7 @@ class _MarecPDF(FPDF if FPDF is not None else object):
         self.set_xy(self.l_margin + label_w, y_start)
         self.set_font("Helvetica", "", 9.2)
         safe_val = _break_long_tokens(_latin1_safe(value or "N/A"), max_token_len=36)
-        self.multi_cell(avail_w, 5.2, safe_val)
+        self.multi_cell(avail_w, 5.2, safe_val, align="L")
         self.set_x(self.l_margin)
 
     def body_text(self, text: str) -> None:
@@ -508,6 +413,12 @@ class _MarecPDF(FPDF if FPDF is not None else object):
                 "General guidance, not legal advice. Employment, privacy and labor rules vary; have counsel review policies."
             ),
         )
+
+    def footer(self) -> None:
+        self.set_y(-11)
+        self.set_font("Helvetica", "", 7.5)
+        self.set_text_color(100, 116, 139)
+        self.cell(0, 4, _latin1_safe(f"MAREC Insights | marec.site | Page {self.page_no()} of {{nb}}"), align="C")
 
     def to_bytes(self) -> bytes:
         raw_out = self.output()
@@ -592,6 +503,7 @@ OFFERS: List[Dict[str, object]] = [
         "name": "30-Day People Analytics & Strategy Diagnostic",
         "desc": "Measures where the workforce stands, tests the questions leadership is asking and leaves a ranked action plan (covers engagement phases 1–4).",
         "duration_weeks": 4,
+        "duration_days": 30,
         "steps": [
             "20-minute alignment call",
             "Data & AI readiness audit",
@@ -651,9 +563,9 @@ DATA_SOURCES: List[str] = [
 
 HOW_TO_STEPS: List[str] = [
     "**Add your data.** Drag in an Excel, CSV or PDF export (payroll, timekeeping, schedules, HRIS). No file? Sample data is already loaded so you can try everything.",
-    "**Pick a task.** Choose what you want to do: clean & mask data, check an AI tool, run a diagnostic, check AI safety, scope an engagement, or view developer code.",
+    "**Pick a task.** Choose what you want to do: clean & mask data, check an AI tool, run a diagnostic, check AI safety, build a scope of engagement & proposal, or view developer code.",
     "**Review the result.** Sensitive and private fields are masked while numeric values stay intact (0% noise by default). Only open “optional” boxes if you want custom rules or optional noise.",
-    "**Export & download.** Download datasets as **Excel (`.xlsx`)** (zero setup) or export to **Google Sheets**, and download all validation reports, diagnostics, checklists, and scope & proposal plans as **PDF**.",
+    "**Export & download.** Download datasets as **Excel (`.xlsx`)**, and download all validation reports, diagnostics, checklists, and scope & proposal plans (including WBS & Gantt timeline) as **PDF**.",
     "**Public AI tip.** Use the Masked Data copy (sensitive/private data masked, numbers preserved) for public AI chat boxes, and keep unmasked real data local/restricted.",
 ]
 
@@ -661,7 +573,7 @@ VIEW_CLEAN = "🧹 Clean & mask data"
 VIEW_VAL = "✅ Check an AI tool"
 VIEW_DIAG = "📊 30-day diagnostic"
 VIEW_SAFETY = "🛡️ AI safety checklist"
-VIEW_SCOPE = "📝 Scope an engagement"
+VIEW_SCOPE = "📝 Scope of Engagement & Proposal"
 VIEW_DEV = "💻 Developer code"
 
 PII_PATTERNS: Dict[str, re.Pattern[str]] = {
@@ -1106,114 +1018,306 @@ def _guess(cols: List[str], keys: Tuple[str, ...], default: str = "(none)") -> s
 
 
 # ---------------------------------------------------------------------------
-# Scope & Proposal Plan builder (WBS, Gantt schedule & PDF bytes)
+# MAREC Insights WBS, Gantt chart builder & proposal PDF generator
 # ---------------------------------------------------------------------------
-def build_wbs_and_gantt(
+def build_marec_wbs_and_schedule(
     offer: Dict[str, object],
     decision_text: str,
     tool_text: str,
     data_choice: List[str],
-) -> pd.DataFrame:
-    total_wks = int(offer.get("duration_weeks", 4))
-    w1 = max(1, round(total_wks * 0.25))
-    w2 = max(1, round(total_wks * 0.35))
+    start_date: Optional[date] = None,
+) -> Tuple[pd.DataFrame, pd.DataFrame]:
+    """Returns (wbs_df, gantt_df). Both come from one calendar-day schedule so they always agree."""
+    total_days = int(offer.get("duration_days", int(offer.get("duration_weeks", 4)) * 7))
+    anchor = start_date or date.today()
+    data_txt = ", ".join(data_choice) if data_choice else "client exports"
+    tool_txt = tool_text or "the target workflow"
 
-    def _bar(start_w: int, end_w: int, span: int) -> str:
-        cells = []
-        for wk in range(1, span + 1):
-            cells.append("■" if start_w <= wk <= end_w else "·")
-        return " ".join(cells)
-
-    gantt_span = max(total_wks, 4)
-    rows = [
-        {
-            "WBS": "1.0",
-            "Work Package": "Alignment, Scoping & Governance",
-            "Owner": "Founder / Client Sponsor",
-            "Window": f"W1–W{w1}",
-            "Gantt": _bar(1, min(w1, gantt_span), gantt_span),
-            "Key Output": f"Decision & success charter for: {decision_text or 'TBD'}",
-        },
-        {
-            "WBS": "2.0",
-            "Work Package": "Data Intake, Masking & Baseline Audit",
-            "Owner": "MAREC Insights",
-            "Window": f"W{w1}–W{min(w1 + w2, gantt_span)}",
-            "Gantt": _bar(w1, min(w1 + w2, gantt_span), gantt_span),
-            "Key Output": f"Audited & masked copies across {', '.join(data_choice) if data_choice else 'client exports'}",
-        },
-        {
-            "WBS": "3.0",
-            "Work Package": "Validation, Modeling & Strategy Analysis",
-            "Owner": "MAREC Insights",
-            "Window": f"W{min(w1 + w2, gantt_span)}–W{gantt_span}",
-            "Gantt": _bar(min(w1 + w2, gantt_span), gantt_span, gantt_span),
-            "Key Output": f"Findings & tests for {tool_text or str(offer['name'])}",
-        },
-        {
-            "WBS": "4.0",
-            "Work Package": "Executive Readout, Sign-Off & Drift Plan",
-            "Owner": "Founder & Named Reviewer",
-            "Window": f"W{gantt_span}",
-            "Gantt": _bar(gantt_span, gantt_span, gantt_span),
-            "Key Output": str(offer["deliverable"]),
-        },
+    specs = [
+        ("1.0", "Frame the Decision", "Consulting + People Analytics", 0.15,
+         ["Kickoff and decision charter", "Metric definitions", "Testable hypotheses"],
+         f"Decision charter and success measures for: {decision_text or offer['name']}"),
+        ("2.0", "Data Audit & Masking", "Data Science & HR Analytics", 0.25,
+         ["Collect data exports", "Clean and audit data", "Mask sensitive fields"],
+         f"Data health scorecard and masked copy of {data_txt}"),
+        ("3.0", "Diagnose & Test", "People Analytics & Consulting", 0.25,
+         ["Baseline and segments", "Backtest and fairness checks", "Root-cause analysis"],
+         f"Findings with evidence for {tool_txt}"),
+        ("4.0", "Scenarios & Action Plan", "Management Consulting", 0.20,
+         ["Cost and benefit scenarios", "RICE ranking", "Owners and approval gates"],
+         "Ranked action plan with cost, impact and owners"),
+        ("5.0", "Readout & Monitoring", "Founder + Named Reviewer", 0.15,
+         ["Executive readout", "Scorecard handover", "Drift and review plan"],
+         str(offer["deliverable"])),
     ]
-    return pd.DataFrame(rows)
+
+    wbs_rows, gantt_rows = [], []
+    done, cumulative = 0, 0.0
+    for wbs_id, package, practice, weight, tasks, deliverable in specs:
+        cumulative += weight
+        end_day = min(total_days, max(done + 1, round(total_days * cumulative)))
+        start, finish = anchor + timedelta(days=done), anchor + timedelta(days=end_day - 1)
+        first_wk, last_wk = done // 7 + 1, (end_day - 1) // 7 + 1
+        major = wbs_id.split(".")[0]
+        wbs_rows.append({
+            "WBS": wbs_id,
+            "Work Package": package,
+            "Tasks": "; ".join(f"{major}.{i} {t}" for i, t in enumerate(tasks, 1)),
+            "Window": f"W{first_wk}" if first_wk == last_wk else f"W{first_wk}-W{last_wk}",
+            "Deliverable": deliverable,
+        })
+        gantt_rows.append({
+            "WBS": wbs_id,
+            "Task": f"{wbs_id} {package}",
+            "Practice": practice,
+            "Start": pd.Timestamp(start),
+            "Finish": pd.Timestamp(finish) + pd.Timedelta(days=1),
+            "Start Date": start.isoformat(),
+            "Target End": finish.isoformat(),
+            "Duration (Days)": end_day - done,
+        })
+        done = end_day
+    return pd.DataFrame(wbs_rows), pd.DataFrame(gantt_rows)
+
+
+def _fig_png(fig) -> bytes:
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=220, bbox_inches="tight", facecolor="white")
+    return buf.getvalue()
+
+
+def build_gantt_png(gantt_df: pd.DataFrame) -> bytes:
+    fig = Figure(figsize=(10, 4.2))
+    ax = fig.subplots()
+    colors = ["#092347", "#0E5A8A", "#0891B2", "#14B8A6", "#64748B"]
+    first = gantt_df["Start"].min()
+    total = (gantt_df["Finish"].max() - first).days
+    for i, row in enumerate(gantt_df.itertuples()):
+        left = (row.Start - first).days
+        width = (row.Finish - row.Start).days
+        ax.barh(i, width, left=left, color=colors[i % len(colors)], height=0.55)
+        ax.text(left + width + total * 0.008, i, f"{width}d", va="center", fontsize=8.5, color="#334155")
+    ax.set_yticks(range(len(gantt_df)), list(gantt_df["Task"]), fontsize=9.5)
+    ax.invert_yaxis()
+    ticks = list(range(0, total, 7))
+    ax.set_xticks(ticks, [f"W{i + 1}\n{(first + pd.Timedelta(days=d)):%b %d}" for i, d in enumerate(ticks)], fontsize=8.5)
+    ax.set_xlim(0, total * 1.05)
+    ax.grid(axis="x", color="#CBD5E1", linewidth=0.7)
+    ax.set_axisbelow(True)
+    for side in ("top", "right", "left"):
+        ax.spines[side].set_visible(False)
+    ax.tick_params(axis="y", length=0)
+    last = gantt_df["Finish"].max() - pd.Timedelta(days=1)
+    ax.set_title(f"Project schedule: {first:%b %d, %Y} to {last:%b %d, %Y} ({total} days)",
+                 loc="left", fontsize=11.5, fontweight="bold", color="#092347")
+    return _fig_png(fig)
+
+
+def build_wbs_png(offer_name: str, wbs_df: pd.DataFrame) -> bytes:
+    fig = Figure(figsize=(10, 5.2))
+    ax = fig.subplots()
+    ax.set_xlim(0, 100)
+    ax.set_ylim(0, 60)
+    ax.axis("off")
+
+    def box(cx, cy, w, h, text, fill, color="white", size=8.5, bold=False):
+        ax.add_patch(FancyBboxPatch((cx - w / 2, cy - h / 2), w, h, boxstyle="round,pad=0,rounding_size=1",
+                                    facecolor=fill, edgecolor="#0891B2", linewidth=1))
+        ax.text(cx, cy, text, ha="center", va="center", fontsize=size, color=color,
+                fontweight="bold" if bold else "normal", linespacing=1.3)
+
+    def line(xs, ys):
+        ax.plot(xs, ys, color="#94A3B8", linewidth=1, zorder=0)
+
+    centers = [10, 30, 50, 70, 90]
+    box(50, 55, 62, 7, textwrap.fill(offer_name, 60), "#092347", size=11, bold=True)
+    line([50, 50], [51.5, 47])
+    line([centers[0], centers[-1]], [47, 47])
+    for cx, row in zip(centers, wbs_df.to_dict("records")):
+        line([cx, cx], [47, 43])
+        box(cx, 38.5, 18, 9, f"{row['WBS']}\n{textwrap.fill(row['Work Package'], 17)}", "#0E5A8A", size=8.8, bold=True)
+        line([cx - 8, cx - 8], [34, 7])
+        for j, task in enumerate(row["Tasks"].split("; ")):
+            y = 27 - j * 10
+            line([cx - 8, cx - 7], [y, y])
+            number, label = task.split(" ", 1)
+            box(cx + 1, y, 16, 8.4, f"{number}\n{textwrap.fill(label, 17)}", "#F1F5F9", color="#0F172A", size=7.8)
+    return _fig_png(fig)
+
+
+@st.cache_data(show_spinner=False)
+def load_signature_png() -> Optional[bytes]:
+    """Founder signature, cropped to the ink so it sits on the signature line."""
+    try:
+        if SIGNATURE_PATH.exists():
+            raw = SIGNATURE_PATH.read_bytes()
+        else:
+            with urlopen(Request(SIGNATURE_URL, headers={"User-Agent": "Mozilla/5.0"}), timeout=8) as resp:
+                raw = resp.read()
+        img = Image.open(io.BytesIO(raw)).convert("RGBA")
+        flat = Image.new("RGB", img.size, "white")
+        flat.paste(img, mask=img.getchannel("A"))
+        bbox = flat.convert("L").point(lambda p: 255 if p < 200 else 0).getbbox()
+        out = io.BytesIO()
+        (flat.crop(bbox) if bbox else flat).save(out, format="PNG")
+        return out.getvalue()
+    except Exception:
+        return None
+
+
+def default_terms(payment_terms: str, notice_days: int) -> List[Tuple[str, str]]:
+    return [
+        ("Payment", payment_terms),
+        ("Changes", "Work outside this scope is agreed in writing, including fee and schedule, before it starts."),
+        ("Confidentiality", "Each party keeps the other's non-public information confidential and uses it only for this engagement."),
+        ("Ownership", "Client owns its data and, once paid in full, the final deliverables. MAREC Insights keeps its pre-existing methods, tools, templates and code."),
+        ("Termination", f"Either party may end the engagement with {notice_days} days' written notice. Client pays for work performed and approved expenses through that date."),
+        ("No guarantee", "Estimates and forecasts are not guarantees of savings or revenue. Employment decisions remain the Client's responsibility."),
+        ("Liability", "Each party's total liability is limited to the fees paid under this proposal, and neither is liable for indirect or consequential damages."),
+        ("Governing law", "State of Nevada. This proposal is the entire agreement for this scope unless a separate signed master agreement controls."),
+    ]
 
 
 def generate_proposal_pdf_bytes(
-    offer_choice: str,
     offer: Dict[str, object],
-    client_org: str,
-    client_type: str,
+    client: Dict[str, str],
     decision_text: str,
     tool_text: str,
     data_choice: List[str],
-    pricing: str,
-    fee_or_target: str,
+    fee_text: str,
+    value_note: str,
+    terms: List[Tuple[str, str]],
+    valid_until: date,
     wbs_df: pd.DataFrame,
+    gantt_df: pd.DataFrame,
+    wbs_png: bytes,
+    gantt_png: bytes,
+    signature_png: Optional[bytes],
 ) -> Optional[bytes]:
     if FPDF is None:
         return None
+    signed = signature_png is not None
+    org = client.get("org") or "Prospective Client"
 
     pdf = _MarecPDF(
-        doc_kicker="MAREC INSIGHTS | SCOPE OF ENGAGEMENT & PROPOSAL PLAN",
-        doc_title=offer_choice,
+        doc_kicker="MAREC INSIGHTS | PROPOSAL & SCOPE OF ENGAGEMENT" + ("" if signed else " | DRAFT, UNSIGNED"),
+        doc_title=str(offer["name"]),
     )
+
+    def heading(title: str, need: float = 30) -> None:
+        if pdf.get_y() + need > pdf.h - 18:
+            pdf.add_page()
+        pdf.section_heading(title)
+
+    def table(rows: List[List[str]], widths: Tuple[int, ...]) -> None:
+        pdf.set_font("Helvetica", "", 8.2)
+        pdf.set_text_color(30, 41, 59)
+        pdf.set_draw_color(203, 213, 225)
+        pdf.set_fill_color(226, 232, 240)
+        with pdf.table(col_widths=widths, text_align="LEFT", line_height=4.4, padding=1.2) as t:
+            for r in rows:
+                t.row([_latin1_safe(c) for c in r])
+        pdf.ln(3)
+
     pdf.add_branded_cover_header()
+    pdf.kv_row("Prepared for", org)
+    pdf.kv_row("Attention", ", ".join(x for x in (client.get("contact"), client.get("title")) if x) or "To be confirmed")
+    pdf.kv_row("Organization type", client.get("type", ""))
+    pdf.kv_row("Proposal valid until", f"{valid_until:%B %d, %Y}")
+    pdf.ln(2)
 
-    pdf.section_heading("1. Engagement Overview & Commercial Terms")
-    pdf.kv_row("Client / Org", client_org or "TBD")
-    pdf.kv_row("Organization Type", client_type)
-    pdf.kv_row("Decision Supported", decision_text or "TBD")
-    pdf.kv_row("Tool / System", tool_text or "N/A")
-    pdf.kv_row("Available Data", ", ".join(data_choice) if data_choice else "TBD")
-    pdf.kv_row("Pricing & Terms", f"{pricing} - {fee_or_target or 'Set on scoping call'}")
-    pdf.ln(1.5)
+    heading("1. Objective")
     pdf.body_text(str(offer["desc"]))
+    pdf.kv_row("Decision supported", decision_text or "To be confirmed at kickoff")
+    pdf.kv_row("Tool / system", tool_text or "Not applicable")
+    pdf.kv_row("Data to be provided", ", ".join(data_choice) if data_choice else "To be confirmed")
+    pdf.ln(2)
 
-    pdf.section_heading("2. Engagement Steps, Deliverable & Success Measure")
-    for idx, step in enumerate(offer["steps"], start=1):  # type: ignore[arg-type]
-        pdf.body_text(f"{idx}. {step}")
-    pdf.kv_row("Named Deliverable", str(offer["deliverable"]))
-    pdf.kv_row("Measure of Success", str(offer["success"]))
-    pdf.ln(1.5)
+    heading("2. Scope, Deliverable & Success Measure")
+    pdf.bullet_list([str(s) for s in offer["steps"]])  # type: ignore[union-attr]
+    pdf.kv_row("Deliverable", str(offer["deliverable"]))
+    pdf.kv_row("Measure of success", str(offer["success"]))
+    pdf.ln(2)
 
-    pdf.section_heading("3. Work Breakdown Structure (WBS) & Timeline / Gantt")
-    pdf.render_table(wbs_df, col_widths=[14, 56, 34, 18, 28, 38])
+    heading("3. Client Responsibilities & Exclusions")
+    pdf.bullet_list([
+        "Name one decision owner and one data contact.",
+        "Provide the data exports and access within 3 business days of the start date; later delivery moves the schedule.",
+        "Review drafts within 3 business days.",
+        "Not included: legal advice, software licenses, system implementation or staffing placement.",
+    ])
 
-    pdf.section_heading("4. Data Protection & Human Approval")
+    pdf.add_page()
+    pdf.section_heading("4. Work Breakdown Structure")
+    pdf.image(io.BytesIO(wbs_png), x=pdf.l_margin, w=pdf.epw)
+    pdf.ln(3)
+    table([["WBS", "Work package", "Deliverable"]] + wbs_df[["WBS", "Work Package", "Deliverable"]].values.tolist(), (10, 35, 105))
+
+    heading("5. Project Timeline (Gantt Chart)", need=110)
+    pdf.image(io.BytesIO(gantt_png), x=pdf.l_margin, w=pdf.epw)
+    pdf.ln(3)
+    sched = gantt_df[["Task", "Start Date", "Target End", "Duration (Days)"]].astype(str).values.tolist()
+    table([["Work package", "Start", "End", "Days"]] + sched, (80, 30, 30, 15))
+
+    heading("6. Investment", need=35)
+    pdf.kv_row("Professional fee", fee_text)
+    if value_note:
+        pdf.kv_row("Illustrative value", value_note)
+    pdf.ln(2)
+
+    heading("7. Terms")
+    for label, text in terms:
+        if pdf.get_y() > pdf.h - 32:
+            pdf.add_page()
+        pdf.kv_row(label, text)
+        pdf.ln(0.8)
+    pdf.ln(2)
+
+    heading("8. Data Protection & Human Approval")
     pdf.body_text(
-        "Sensitive and private identifiers are masked while numeric values stay preserved by default for public AI review. "
-        "Unmasked real data stays local/restricted under NDA, and a named human reviewer approves outputs affecting people."
+        "Sensitive identifiers are masked before any public AI review, and numeric values are preserved by default. "
+        "Unmasked data stays restricted, and a named human reviewer approves outputs that affect people."
     )
-    pdf.add_disclaimer_footer()
+
+    # Signature block is kept together on one page
+    heading("9. Acceptance & Signatures", need=85)
+    pdf.body_text(
+        f"By signing, {org} accepts the scope, schedule, fee and terms of this proposal and authorizes MAREC Insights to begin."
+    )
+    top, gap = pdf.get_y() + 2, 10.0
+    col_w = (pdf.epw - gap) / 2
+    left, right = pdf.l_margin, pdf.l_margin + col_w + gap
+    pdf.set_font("Helvetica", "B", 9.5)
+    pdf.set_text_color(9, 35, 71)
+    pdf.set_xy(left, top)
+    pdf.cell(col_w, 5, "MAREC Insights")
+    pdf.set_xy(right, top)
+    pdf.cell(col_w, 5, _latin1_safe(f"Client: {org}"[:48]))
+
+    line_y = top + 28
+    if signature_png:
+        pdf.image(io.BytesIO(signature_png), x=left + 2, y=top + 6, h=22)
+    pdf.set_draw_color(15, 23, 42)
+    pdf.set_text_color(30, 41, 59)
+    mine = [("Signature", ""), ("Name", FOUNDER_NAME), ("Title", FOUNDER_ROLE),
+            ("Date", f"{date.today():%B %d, %Y}" if signed else "")]
+    theirs = [("Signature", ""), ("Name", client.get("contact", "")), ("Title", client.get("title", "")), ("Date", "")]
+    for x, rows in ((left, mine), (right, theirs)):
+        for i, (label, value) in enumerate(rows):
+            y = line_y + i * 11
+            pdf.line(x, y, x + col_w, y)
+            pdf.set_font("Helvetica", "", 7.5)
+            pdf.set_xy(x, y + 0.5)
+            pdf.cell(col_w, 3.5, label)
+            if value:
+                pdf.set_font("Helvetica", "", 9)
+                pdf.set_xy(x, y - 5)
+                pdf.cell(col_w, 4.5, _latin1_safe(value))
     return pdf.to_bytes()
 
 
 # ---------------------------------------------------------------------------
-# Offer 1: independent AI & workforce tool validation engine + PDF report
+# AI tool validation
 # ---------------------------------------------------------------------------
 @dataclass
 class ValidationResult:
@@ -1714,22 +1818,20 @@ def build_five_phase_execution_pack(
 # Sidebar
 # ---------------------------------------------------------------------------
 with st.sidebar:
-    st.header("🦜 MAREC Studio")
+    st.header("🦜 Marec Insights Studio")
     with st.expander("⚙️ Advanced settings (optional)", expanded=False):
         noise_pct = st.slider("Optional numeric noise on masked copy (%)", min_value=0, max_value=50, value=0, step=1)
         sql_prefix = st.text_input("SQL table prefix", value="safe_table_")
-        gsheet_folder_id = st.text_input("Google Drive folder ID (optional)", value="", placeholder="Leave blank for root Drive")
         parse_text_cols = st.checkbox("Parse unstructured text columns", value=True)
         if st.button("Reset session state", key="reset_session_btn"):
             st.session_state.clear()
             st.rerun()
 
     st.divider()
-    st.subheader("🔒 Privacy & Exports")
+    st.subheader("🔒 Privacy & Open-Source Exports")
     st.markdown(f"**Numeric noise:** `{noise_pct}%` *(0% = numbers preserved)*")
     st.caption(
-        "Download datasets as Excel (.xlsx) with zero setup or export to Google Sheets; "
-        "all reports, checklists, and proposals download as PDF."
+        "Open-source stack: pandas + openpyxl (.xlsx), fpdf2 (.pdf), and plotly (Gantt & charts)."
     )
 
     st.divider()
@@ -1762,16 +1864,16 @@ st.markdown(
 <div class="marec-hero">
 {_logo_html}
 <div>
-<div class="marec-kicker">OPERATOR-BUILT · PEOPLE ANALYTICS · DATA SCIENCE · STRATEGY</div>
-<div class="marec-title">MAREC Insights Studio</div>
+<div class="marec-kicker">OPERATOR-BUILT · PEOPLE ANALYTICS · DATA SCIENCE · STRATEGY · {TAGLINE.upper()}</div>
+<div class="marec-title">Marec Insights Studio</div>
 <p class="marec-sub">
 <strong>People analytics</strong> explains what drives outcomes, <strong>data science</strong> forecasts and tests, and
-<strong>management consulting</strong> turns the answer into a plan. This studio also independently validates your AI and
-scheduling tools, for hospitality and shift-based employers in Las Vegas and remote.
+<strong>management consulting</strong> turns the answer into a plan. Independently validates AI and scheduling tools,
+builds structured WBS + Gantt schedules, and exports clean datasets and executive PDFs.
 </p>
-<span class="chip">Excel (.xlsx), Google Sheets &amp; PDF</span>
+<span class="chip">Excel (.xlsx) &amp; signed PDF proposals</span>
+<span class="chip">WBS + Gantt Timeline (Plotly)</span>
 <span class="chip">Sensitive data masked · numbers preserved</span>
-<span class="chip">Work directly with the founder</span>
 </div>
 </div>
 """
@@ -1861,11 +1963,11 @@ cat_cols = segment_candidates(cleaned_df, scorecard.pii_column_names)
 
 
 # ---------------------------------------------------------------------------
-# Tab 1: intake, masking & Excel / Google Sheets exports
+# Tab 1: intake, masking & Excel exports
 # ---------------------------------------------------------------------------
 if view == VIEW_CLEAN:
     st.info(
-        "**What to do:** download **Excel (`.xlsx`)** with zero setup or export directly to **Google Sheets**. "
+        "**What to do:** download **Excel (`.xlsx`)** with zero setup. "
         "Keep Cleaned Real restricted for internal/local use, and use **Masked Data (Numbers Preserved)** for public AI chat boxes."
     )
     st.markdown(f"### 📋 Data Health Scorecard: `{selected_table}`")
@@ -1900,12 +2002,6 @@ if view == VIEW_CLEAN:
             f"dl_xlsx_both_{sig}",
         )
 
-    if not has_gsheets_credentials():
-        st.caption(
-            "Tip: `.xlsx` downloads work immediately with zero setup. To enable direct Google Sheets API creation, "
-            "add `[gcp_service_account]` to `.streamlit/secrets.toml` or place `gcp_service_account.json` in the app folder."
-        )
-
     st.markdown(f"### Comparative Review ({len(cleaned_df)} rows, {len(cleaned_df.columns)} cols — structure preserved)")
     comp_l, comp_r = st.columns(2)
     with comp_l:
@@ -1919,19 +2015,6 @@ if view == VIEW_CLEAN:
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 f"dl_xlsx_real_{sig}",
             )
-        if st.button("📊 Export Cleaned Real to Google Sheets", key=f"gs_real_btn_{sig}"):
-            ok_r, msg_r, url_r = export_dataframe_to_google_sheet(
-                cleaned_df,
-                f"{selected_table}_Cleaned_Real_{date.today().isoformat()}",
-                folder_id=gsheet_folder_id,
-            )
-            st.session_state[f"gs_real_res_{sig}"] = (ok_r, msg_r, url_r)
-        if f"gs_real_res_{sig}" in st.session_state:
-            ok_r, msg_r, url_r = st.session_state[f"gs_real_res_{sig}"]
-            if ok_r and url_r:
-                st.success(f"{msg_r} [Open Cleaned Real Google Sheet]({url_r})")
-            else:
-                st.caption(msg_r)
         show_df(cleaned_df)
 
     with comp_r:
@@ -1946,19 +2029,6 @@ if view == VIEW_CLEAN:
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 f"dl_xlsx_fake_{sig}",
             )
-        if st.button(f"📊 Export Masked Data to Google Sheets ({masked_hdr_note})", key=f"gs_fake_btn_{sig}"):
-            ok_f, msg_f, url_f = export_dataframe_to_google_sheet(
-                sanitized_df,
-                f"{selected_table}_Masked_Safe_{noise_pct}pctNoise_{date.today().isoformat()}",
-                folder_id=gsheet_folder_id,
-            )
-            st.session_state[f"gs_fake_res_{sig}"] = (ok_f, msg_f, url_f)
-        if f"gs_fake_res_{sig}" in st.session_state:
-            ok_f, msg_f, url_f = st.session_state[f"gs_fake_res_{sig}"]
-            if ok_f and url_f:
-                st.success(f"{msg_f} [Open Masked Data Google Sheet]({url_f})")
-            else:
-                st.caption(msg_f)
         show_df(sanitized_df)
 
     with st.expander("🤖 Copy-paste prompt for public AI chat boxes (masked data only)", expanded=False):
@@ -1985,7 +2055,7 @@ if view == VIEW_CLEAN:
     with st.expander("🛡️ How MAREC protects HR, HIPAA & IP data before public AI review"):
         st.markdown(
             "1. **Mask sensitive & private fields while keeping numbers intact.** PII, HR/payroll fields, HIPAA/medical terms, IP terms, and inline patterns are masked (`MASK_XXXXXX` / `[TAG_MASKED]`) while preserving numbers (`0%` noise by default).\n"
-            "2. **Review safely in public AI chat boxes.** Share the masked Excel sheet, Google Sheet, or brief with public AI tools without exposing personal, HR, HIPAA, or proprietary identifiers.\n"
+            "2. **Review safely in public AI chat boxes.** Share the masked Excel sheet or brief with public AI tools without exposing personal, HR, HIPAA, or proprietary identifiers.\n"
             "3. **Keep unmasked real data restricted.** Share unmasked files or run scripts only where authorized."
         )
         st.write(f"- **Detected sensitive / PII columns:** {', '.join(scorecard.pii_column_names) if scorecard.pii_column_names else 'None detected'}")
@@ -2276,87 +2346,115 @@ if view == VIEW_SAFETY:
 
 
 # ---------------------------------------------------------------------------
-# Tab 5: scoping + proposal plan + one-click PDF download
+# Tab 5: scoping + WBS + Gantt chart + one-click PDF & Excel downloads
 # ---------------------------------------------------------------------------
 if view == VIEW_SCOPE:
-    st.info("**What to do:** fill in the client details, pick an offer, review the WBS & timeline, and click **Download Scope & Proposal Plan (.pdf)**.")
-    st.markdown("### Scope an engagement & proposal plan")
-    st.caption("Each offer has a defined scope, a Work Breakdown Structure (WBS), a timeline/Gantt plan, a named deliverable, and a measure of success.")
+    st.info("**What to do:** fill in the client and fee, review the WBS and Gantt chart, then download the **proposal PDF** and send it for signature.")
+    st.markdown("### Scope of Engagement & Client Proposal")
 
-    sc1, sc2 = st.columns(2)
-    client_org = sc1.text_input("Client / organization", value="", key="sc_org")
-    client_type = sc2.selectbox("Organization type", ORG_TYPES, key="sc_type")
+    sc1, sc2, sc3 = st.columns(3)
+    client_org = sc1.text_input("Client / organization", key="sc_org")
+    client_contact = sc2.text_input("Client signer name", key="sc_contact")
+    client_title = sc3.text_input("Client signer title", key="sc_title")
+    sc4, sc5, sc6 = st.columns(3)
+    client_type = sc4.selectbox("Organization type", ORG_TYPES, key="sc_type")
+    kickoff_date = sc5.date_input("Project start date", value=date.today() + timedelta(days=14), key="sc_start_date")
+    valid_days = sc6.number_input("Proposal valid for (days)", 7, 90, 30, key="sc_valid")
 
-    offer_names = [str(o["name"]) for o in OFFERS]
-    offer_choice = st.selectbox("Offer", offer_names, key="sc_offer")
+    offer_choice = st.selectbox("Offer", [str(o["name"]) for o in OFFERS], key="sc_offer")
     offer = next(o for o in OFFERS if o["name"] == offer_choice)
+    sc7, sc8 = st.columns(2)
+    decision_text = sc7.text_input("Decision this work supports", key="sc_decision", placeholder="e.g. Go live with automated banquet scheduling?")
+    tool_text = sc8.text_input("Tool or system in scope (if any)", key="sc_tool")
+    data_choice = st.multiselect("Data the client will provide", DATA_SOURCES, default=["Payroll", "Timekeeping"], key="sc_data")
 
-    sc3, sc4 = st.columns(2)
-    decision_text = sc3.text_input("Decision this work supports", value="", key="sc_decision", placeholder="e.g. Go live with automated banquet scheduling?")
-    tool_text = sc4.text_input("Tool or system in scope (if any)", value="", key="sc_tool")
-    data_choice = st.multiselect("Data available (exports you already have)", DATA_SOURCES, default=["Payroll", "Timekeeping"], key="sc_data")
+    st.markdown("#### Fee & terms")
+    f1, f2, f3 = st.columns(3)
+    fee_amount = f1.number_input("Professional fee (USD)", min_value=0, value=0, step=500, key="sc_fee")
+    payment_terms = f2.text_input("Payment terms", value="50% on signature, 50% on delivery of the final readout. Invoices due in 15 days.", key="sc_pay")
+    notice_days = f3.number_input("Termination notice (days)", 0, 60, 14, key="sc_notice")
+    fee_note = st.text_input("Fee note (optional)", key="sc_fee_note", placeholder="e.g. Travel billed at cost with prior approval")
 
-    p_col1, p_col2 = st.columns(2)
-    pricing = p_col1.radio("Pricing model (set on the scoping call)", ["Fixed fee", "Tied to measured results"], horizontal=True, key="sc_price")
-    fee_or_target = p_col2.text_input("Proposed fee or KPI target note (optional)", value="", key="sc_fee_note", placeholder="e.g. Fixed project fee or % overtime reduction")
+    with st.expander("💰 Value case: what overtime reduction could be worth (optional)"):
+        v1, v2 = st.columns(2)
+        ot_spend = v1.number_input("Client's annual overtime spend (USD)", min_value=0, value=0, step=10000, key="sc_ot")
+        ot_cut = v2.slider("Target reduction (%)", 1, 30, 8, key="sc_otcut")
+        value_note = ""
+        if ot_spend:
+            saving = ot_spend * ot_cut / 100
+            value_note = f"Reducing ${ot_spend:,.0f} of annual overtime by {ot_cut}% is worth about ${saving:,.0f} a year. A planning estimate, not a guarantee."
+            m1, m2 = st.columns(2)
+            m1.metric("Estimated annual value", f"${saving:,.0f}")
+            if fee_amount:
+                m2.metric("Value ÷ fee", f"{saving / fee_amount:.1f}x")
 
-    wbs_df = build_wbs_and_gantt(offer, decision_text, tool_text, data_choice)
+    wbs_df, gantt_df = build_marec_wbs_and_schedule(offer, decision_text, tool_text, data_choice, kickoff_date)
+    wbs_png = build_wbs_png(offer_choice, wbs_df)
+    gantt_png = build_gantt_png(gantt_df)
 
-    steps_md = "\n".join(f"{i + 1}. {s}" for i, s in enumerate(offer["steps"]))  # type: ignore[arg-type]
-    scope_preview_md = "\n".join(
-        [
-            f"# Scope of Engagement & Proposal Plan: {offer_choice}",
-            f"- **Prepared by**: {FOUNDER_NAME} ({FOUNDER_ROLE}) · MAREC Insights",
-            f"- **Contact**: {CONTACT_EMAIL} · {CONTACT_PHONE} · marec.site · linkedin.com/in/marecio",
-            f"- **Client**: {client_org or 'TBD'} ({client_type})",
-            f"- **Decision supported**: {decision_text or 'TBD'}",
-            f"- **Tool / system in scope**: {tool_text or 'N/A'}",
-            f"- **Data available**: {', '.join(data_choice) if data_choice else 'TBD'}",
-            f"- **Pricing model**: {pricing} ({fee_or_target or 'amount set on the scoping call'})",
-            "",
-            "## Steps",
-            steps_md,
-            "",
-            "## Named deliverable",
-            str(offer["deliverable"]),
-            "",
-            "## Measure of success",
-            str(offer["success"]),
-            "",
-            "## Data protection",
-            "Sensitive and private identifiers are masked while numeric values stay preserved by default for public AI review. Unmasked real data stays local/restricted under NDA, and a named human reviewer approves outputs affecting people.",
-        ]
-    )
+    st.markdown("#### Work Breakdown Structure")
+    st.image(wbs_png)
+    st.markdown("#### Gantt Chart")
+    st.image(gantt_png)
+    with st.expander("WBS and schedule tables"):
+        show_df(wbs_df)
+        show_df(gantt_df[["Task", "Practice", "Start Date", "Target End", "Duration (Days)"]])
 
+    st.markdown("#### Sign & download")
+    # Set SIGNER_PASSCODE in .streamlit/secrets.toml so visitors cannot issue proposals in your name.
+    try:
+        passcode = str(st.secrets.get("SIGNER_PASSCODE", ""))
+    except Exception:
+        passcode = ""
+    apply_signature = st.checkbox("Apply my signature (Mark Anthony Recio)", value=False, key="sc_sign")
+    unlocked = True
+    if apply_signature and passcode:
+        unlocked = st.text_input("Signer passcode", type="password", key="sc_pass") == passcode
+
+    missing = [label for label, ok in (("client name", bool(client_org.strip())), ("fee", fee_amount > 0)) if not ok]
+    signature_png = None
+    if apply_signature:
+        if missing:
+            st.warning(f"Add the {' and '.join(missing)} before signing. The PDF stays an unsigned draft until then.")
+        elif not unlocked:
+            st.warning("Enter the signer passcode to apply the signature.")
+        else:
+            signature_png = load_signature_png()
+            if signature_png is None:
+                st.error("Signature image could not be loaded. Check assets/signature.png.")
+
+    fee_text = f"${fee_amount:,.0f} USD, fixed fee" if fee_amount else "To be confirmed"
+    if fee_note:
+        fee_text += f". {fee_note}"
     pdf_bytes = generate_proposal_pdf_bytes(
-        offer_choice=offer_choice,
         offer=offer,
-        client_org=client_org,
-        client_type=client_type,
+        client={"org": client_org.strip(), "contact": client_contact, "title": client_title, "type": client_type},
         decision_text=decision_text,
         tool_text=tool_text,
         data_choice=data_choice,
-        pricing=pricing,
-        fee_or_target=fee_or_target,
+        fee_text=fee_text,
+        value_note=value_note,
+        terms=default_terms(payment_terms, int(notice_days)),
+        valid_until=date.today() + timedelta(days=int(valid_days)),
         wbs_df=wbs_df,
+        gantt_df=gantt_df,
+        wbs_png=wbs_png,
+        gantt_png=gantt_png,
+        signature_png=signature_png,
     )
 
-    if pdf_bytes is not None:
-        dl_button(
-            "📄 Download Scope & Proposal Plan (.pdf)",
-            pdf_bytes,
-            "marec_scope_and_proposal_plan.pdf",
-            "application/pdf",
-            "dl_scope_pdf",
-        )
-    else:
-        st.warning("Install `fpdf2` (`pip install fpdf2`) to enable one-click PDF generation.")
-
-    st.markdown("#### Work Breakdown Structure (WBS) & Timeline / Gantt")
-    show_df(wbs_df)
-
-    st.markdown("#### Proposal Preview")
-    st.markdown(scope_preview_md)
+    slug = re.sub(r"[^A-Za-z0-9]+", "_", client_org).strip("_") or "Client"
+    d1, d2, d3 = st.columns(3)
+    with d1:
+        if pdf_bytes is not None:
+            state = "Signed" if signature_png else "Draft"
+            dl_button(f"📄 Download {state} Proposal (.pdf)", pdf_bytes, f"MAREC_Proposal_{slug}_{state}.pdf", "application/pdf", "dl_scope_pdf")
+        else:
+            st.warning("Install `fpdf2` to enable PDF proposals.")
+    with d2:
+        dl_button("🖼️ Download WBS image (.png)", wbs_png, f"MAREC_WBS_{slug}.png", "image/png", "dl_wbs_png")
+    with d3:
+        dl_button("🖼️ Download Gantt image (.png)", gantt_png, f"MAREC_Gantt_{slug}.png", "image/png", "dl_gantt_png")
 
 
 # ---------------------------------------------------------------------------
@@ -2389,7 +2487,7 @@ if view == VIEW_DEV:
 
 
 st.markdown(
-    f'<div class="marec-footer">MAREC Insights · People Analytics, Data Science &amp; Management Consulting · Las Vegas, NV · '
+    f'<div class="marec-footer">Marec Insights Studio · {TAGLINE} · People Analytics, Data Science &amp; Management Consulting · Las Vegas, NV · '
     f'Founded by {FOUNDER_NAME} · {CONTACT_EMAIL} · {CONTACT_PHONE} · '
     f'<a href="{SITE_URL}" style="color:#67E8F9;">marec.site</a></div>',
     unsafe_allow_html=True,

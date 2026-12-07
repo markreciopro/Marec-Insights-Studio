@@ -8,3 +8,6 @@ env/
 *.csv
 *.xlsx
 !sample_*.csv
+.streamlit/secrets.toml
+
+gcp_service_account.json
