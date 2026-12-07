@@ -373,31 +373,16 @@ class _MarecPDF(FPDF if FPDF is not None else object):
             scale = usable_w / max(sum(col_widths), 1.0)
             col_widths = [w * scale for w in col_widths]
 
-        if self.get_y() > 240:
-            self.add_page()
-
         self.set_x(self.l_margin)
-        self.set_font("Helvetica", "B", 8.0)
-        self.set_fill_color(226, 232, 240)
-        self.set_text_color(15, 23, 42)
-        for w, h in zip(col_widths, cols):
-            max_chars = max(int(w / 2.0), 6)
-            self.cell(w, 6, _latin1_safe(h[:max_chars]), border=1, fill=True)
-        self.ln()
-
         self.set_font("Helvetica", "", 7.8)
-        for _, r in df.iterrows():
-            self.set_x(self.l_margin)
-            if self.get_y() > 255:
-                self.add_page()
-                self.set_x(self.l_margin)
-            for w, c in zip(col_widths, df.columns):
-                max_chars = max(int(w / 1.9), 6)
-                val_str = str(r[c]).replace("\n", " ")
-                if len(val_str) > max_chars:
-                    val_str = val_str[: max_chars - 2] + ".."
-                self.cell(w, 5.6, _latin1_safe(val_str), border=1)
-            self.ln()
+        self.set_text_color(15, 23, 42)
+        self.set_fill_color(226, 232, 240)
+        self.set_draw_color(148, 163, 184)
+        with self.table(col_widths=tuple(col_widths), width=usable_w, text_align="LEFT", line_height=4.2,
+                        padding=1, cell_fill_mode="NONE") as table:
+            table.row([_latin1_safe(h) for h in cols])
+            for values in df.itertuples(index=False):
+                table.row([_break_long_tokens(_latin1_safe(v), 24) for v in values])
         self.ln(2.5)
 
     def add_disclaimer_footer(self) -> None:
@@ -433,6 +418,7 @@ class _MarecPDF(FPDF if FPDF is not None else object):
 ENGAGEMENT_PHASES: List[Dict[str, str]] = [
     {
         "phase_num": "1",
+        "analytics": "Sets the question and how far up the analytics ladder to go",
         "title": "Frame the decision",
         "hr_analytics": "Define each metric once.",
         "people_analytics": "Write the questions as testable hypotheses.",
@@ -441,47 +427,40 @@ ENGAGEMENT_PHASES: List[Dict[str, str]] = [
     },
     {
         "phase_num": "2",
+        "analytics": "Descriptive: what happened?",
         "title": "Baseline and environment",
-        "hr_analytics": "Audit the data and set the baseline.",
+        "hr_analytics": "Reconcile the data, set the baseline and build KPI views.",
         "people_analytics": "Segment the workforce to see where patterns differ.",
         "consulting": "Run PESTEL, SWOT and Porter's Five Forces.",
         "tools": "Python (ETL, data health & segment prep) · Tableau & Power BI (baseline & segment visuals)",
     },
     {
         "phase_num": "3",
+        "analytics": "Diagnostic: why did it happen?",
         "title": "Diagnose",
         "hr_analytics": "Benchmark and trend the core metrics.",
-        "people_analytics": "Use hypothesis testing to separate causes from noise.",
+        "people_analytics": "Find root causes with segmentation and hypothesis tests.",
         "consulting": "Apply VRIN, the BCG Matrix and Blue Ocean to the options.",
         "tools": "R Programming (hypothesis testing & statistical inference) · Python (BCG/VRIN modeling) · Tableau & Power BI (trend & distribution comparisons)",
     },
     {
         "phase_num": "4",
+        "analytics": "Predictive and prescriptive: what is likely, and what should we do?",
         "title": "Decide",
         "hr_analytics": "Put a cost and benefit on each option.",
-        "people_analytics": "Model scenarios and risk, with fairness checks.",
+        "people_analytics": "Forecast where evidence supports it; model scenarios with fairness checks.",
         "consulting": "Rank options with RICE and write the plan.",
         "tools": "Python (RICE scoring, scenario & fairness modeling) · R Programming (risk & parity checks) · Power BI & Tableau (decision scenario views)",
     },
     {
         "phase_num": "5",
+        "analytics": "Prescriptive: act, then keep measuring",
         "title": "Act and monitor",
         "hr_analytics": "Deliver a scorecard and dashboard.",
         "people_analytics": "Monitor accuracy and drift, with human approval.",
         "consulting": "Support change management and review results.",
         "tools": "Power BI & Tableau (executive scorecards & dashboards) · Python (automated drift checks) · R Programming (periodic statistical drift audits)",
     },
-]
-
-ANALYTICS_LADDER: List[Dict[str, str]] = [
-    {"Step": "1 · Look back", "Type": "Descriptive", "Question": "What happened?",
-     "MAREC delivers": "KPI dashboards for turnover, overtime, absence and labor cost; clean, reconciled payroll, scheduling and HRIS data (SQL, Excel, Power BI, Tableau)."},
-    {"Step": "2 · Find the cause", "Type": "Diagnostic", "Question": "Why did it happen?",
-     "MAREC delivers": "Driver and root-cause analysis; segmentation by department, shift, tenure and property; hypothesis tests and fairness checks."},
-    {"Step": "3 · Look ahead", "Type": "Predictive", "Question": "What is likely to happen?",
-     "MAREC delivers": "Labor demand and staffing forecasts; attrition and absence risk models tested on data the model has not seen (Python, R)."},
-    {"Step": "4 · Act", "Type": "Prescriptive", "Question": "What should we do about it?",
-     "MAREC delivers": "Scenario and what-if modeling; schedule and resource optimization; ranked actions with cost, impact and owners."},
 ]
 
 OFFERS: List[Dict[str, object]] = [
@@ -1037,6 +1016,8 @@ PHASE_CHECKLIST: Dict[str, List[Tuple[str, str, Tuple[int, ...]]]] = {
         ("Consulting", "SWOT review", (1,)),
         ("Consulting", "PESTEL review", ()),
         ("Consulting", "Porter's Five Forces review", ()),
+        ("HR Analytics", "Reconcile payroll, scheduling and HRIS data", (1,)),
+        ("HR Analytics", "KPI views: turnover, overtime, absence, labor cost", (1, 2)),
     ],
     "3": [
         ("HR Analytics", "Benchmark and trend the core metrics", (1, 2)),
@@ -1045,6 +1026,7 @@ PHASE_CHECKLIST: Dict[str, List[Tuple[str, str, Tuple[int, ...]]]] = {
         ("People Analytics", "Check the tool against your scheduling and labor rules", (0,)),
         ("Consulting", "VRIN review of options", ()),
         ("Consulting", "BCG Matrix and Blue Ocean review", ()),
+        ("People Analytics", "Driver and root-cause analysis", ()),
     ],
     "4": [
         ("HR Analytics", "Put a cost and benefit on each option", (1,)),
@@ -1052,6 +1034,10 @@ PHASE_CHECKLIST: Dict[str, List[Tuple[str, str, Tuple[int, ...]]]] = {
         ("People Analytics", "Model scenarios and risk", (1,)),
         ("Consulting", "Rank options and write the action plan", (1, 2)),
         ("Consulting", "Give a go, fix or hold verdict", (0,)),
+        ("People Analytics", "Forecast labor demand and staffing needs", ()),
+        ("People Analytics", "Model attrition and absence risk", ()),
+        ("People Analytics", "Test models on data they have not seen", ()),
+        ("Consulting", "Optimize schedules and resources", ()),
     ],
     "5": [
         ("HR Analytics", "Deliver a scorecard and dashboard", (1, 2)),
@@ -1061,6 +1047,27 @@ PHASE_CHECKLIST: Dict[str, List[Tuple[str, str, Tuple[int, ...]]]] = {
         ("Consulting", "Support change management and review results", ()),
     ],
 }
+
+LADDER_STEPS: Tuple[str, ...] = ("Descriptive", "Diagnostic", "Predictive", "Prescriptive")
+ITEM_STEP: Dict[str, str] = {
+    **dict.fromkeys(["Audit the data and set the baseline", "Reconcile payroll, scheduling and HRIS data",
+                     "KPI views: turnover, overtime, absence, labor cost", "Benchmark and trend the core metrics",
+                     "Deliver a scorecard and dashboard"], "Descriptive"),
+    **dict.fromkeys(["Segment the workforce to see where patterns differ", "Test likely causes to separate them from noise",
+                     "Driver and root-cause analysis", "Backtest the tool against actual results",
+                     "Check outcomes for fairness across groups"], "Diagnostic"),
+    **dict.fromkeys(["Forecast labor demand and staffing needs", "Model attrition and absence risk",
+                     "Test models on data they have not seen"], "Predictive"),
+    **dict.fromkeys(["Model scenarios and risk", "Optimize schedules and resources", "Put a cost and benefit on each option",
+                     "Rank options and write the action plan", "Give a go, fix or hold verdict"], "Prescriptive"),
+}
+
+
+def steps_for(items: List[str]) -> List[str]:
+    """Analytics ladder steps actually covered by the ticked items, in ladder order."""
+    found = {ITEM_STEP.get(item) for item in items}
+    return [step for step in LADDER_STEPS if step in found]
+
 
 PROPOSAL_TOOLS: List[str] = ["Power BI", "Tableau", "Excel", "Python", "R", "SQL"]
 METHODS_NOTE = (
@@ -1137,6 +1144,7 @@ def build_marec_wbs_and_schedule(
         wbs_rows.append({
             "WBS": wbs_id,
             "Phase": package,
+            "Analytics step": " + ".join(steps_for((selected or {}).get(phase["phase_num"], []))) or "-",
             "Included work": "\n".join((selected or {}).get(phase["phase_num"], [])),
             "Window": f"W{first_wk}" if first_wk == last_wk else f"W{first_wk}-W{last_wk}",
             "Deliverable": deliverable,
@@ -1199,7 +1207,7 @@ def build_wbs_png(offer_name: str, wbs_df: pd.DataFrame) -> bytes:
         ])
     line_h, pad, gap = 2.1, 2.4, 1.8
     tallest = max([sum(len(t) * line_h + pad + gap for t in col) for col in columns] + [10])
-    height = 28 + tallest
+    height = 33 + tallest
 
     fig = Figure(figsize=(10, height / 10))
     ax = fig.subplots()
@@ -1224,7 +1232,10 @@ def build_wbs_png(offer_name: str, wbs_df: pd.DataFrame) -> bytes:
         number = row["WBS"].split(".")[0]
         line([cx, cx], [height - 12, height - 16])
         box(cx, height - 21, 18.6, 10, f"PHASE {number}\n{textwrap.fill(row['Phase'], 17)}", "#0E5A8A", size=9, bold=True)
-        y = height - 26 - gap
+        step = row["Analytics step"] if row["Analytics step"] != "-" else ("Sets the question" if number == "1" else "")
+        ax.text(cx + 0.7, height - 28.8, step.replace(" + ", " +\n"), ha="center", va="center", fontsize=7.6,
+                fontweight="bold", color="#0891B2", linespacing=1.2, bbox=dict(facecolor="white", edgecolor="none", pad=1))
+        y = height - 31 - gap
         for task in col:
             h = len(task) * line_h + pad
             line([cx - 9.3, cx - 9.3], [height - 26, y - h / 2])
@@ -1324,10 +1335,15 @@ def generate_proposal_pdf_bytes(
     pdf.ln(2)
 
     heading("2. Our 5-Phase Approach", need=75)
-    table([["Phase", "Included work"]] + [
-        [f"{r['WBS'].split('.')[0]}. {r['Phase']}", "\n".join(f"- {x}" for x in r["Included work"].split("\n") if x) or "To be defined"]
-        for r in wbs_df.to_dict("records")
-    ], (40, 124))
+    pdf.body_text("Each phase draws on the analytics ladder. Only the steps shown as covered are part of this engagement.")
+    rows = wbs_df.to_dict("records")
+    table([["Phase", "Analytics step", "Included work"]] + [
+        [f"{r['WBS'].split('.')[0]}. {r['Phase']}", "Sets the question" if r["WBS"] == "1.0" and r["Analytics step"] == "-" else r["Analytics step"],
+         "\n".join(f"- {x}" for x in r["Included work"].split("\n") if x) or "To be defined"]
+        for r in rows
+    ], (36, 28, 100))
+    covered = steps_for([x for r in rows for x in r["Included work"].split("\n")])
+    pdf.kv_row("Analytics steps covered", ", ".join(covered) or "To be defined")
     if tools:
         pdf.kv_row("Tools", ", ".join(tools))
     pdf.kv_row("Final deliverable", str(offer["deliverable"]))
@@ -1831,6 +1847,7 @@ def build_five_phase_execution_pack(
     phase_4_df = pd.DataFrame(
         [
             {"Lens": "HR Analytics — Cost & Benefit", "DS & BI Tools": "Python & Power BI", "Action": f"Quantify unit cost vs revenue/output impact on `{metric}` before scaling changes."},
+            {"Lens": "Predictive: Forecast", "DS & BI Tools": "Python & R Programming", "Action": "Forecast demand, attrition or absence only where history supports it, and test on data the model has not seen."},
             {"Lens": "People Analytics — Scenario, Risk & Fairness", "DS & BI Tools": "R Programming & Python", "Action": "Check group parity across segments so schedule or policy shifts do not create unfair burden."},
             {"Lens": "Consulting — RICE Ranking & Plan", "DS & BI Tools": "Python & Tableau", "Action": f"Calculated RICE Score = {rice_score} (Reach={reach}, Impact={impact}, Confidence={confidence_pct}%, Effort={effort_weeks} wks)."},
         ]
@@ -1848,6 +1865,7 @@ def build_five_phase_execution_pack(
         [
             {
                 "Phase": f"{p['phase_num']}. {p['title']}",
+                "Analytics Step": p["analytics"],
                 "HR Analytics": p["hr_analytics"],
                 "People Analytics": p["people_analytics"],
                 "Consulting": p["consulting"],
@@ -1876,7 +1894,7 @@ def build_five_phase_execution_pack(
         pdf.ln(1.5)
 
         pdf.section_heading("5-Phase Engagement Blueprint & DS/BI Tooling")
-        pdf.render_table(blueprint_df, col_widths=[34, 34, 38, 38, 44])
+        pdf.render_table(blueprint_df, col_widths=[28, 36, 30, 32, 32, 40])
 
         pdf.section_heading("Phase 1: Frame the Decision")
         pdf.render_table(phase_1_df, col_widths=[40, 38, 34, 76])
@@ -1971,7 +1989,7 @@ st.markdown(
 <div class="marec-title">Marec Insights Studio</div>
 <p class="marec-sub">
 <strong>People analytics</strong> explains what drives outcomes, <strong>data science</strong> forecasts and tests, and
-<strong>management consulting</strong> turns the answer into a plan. Independently validates AI and scheduling tools,
+<strong>management consulting</strong> turns the answer into a plan, from descriptive to prescriptive analytics across five phases. Independently validates AI and scheduling tools,
 builds structured WBS + Gantt schedules, and exports clean datasets and executive PDFs.
 </p>
 <span class="chip">Excel (.xlsx) &amp; signed PDF proposals</span>
@@ -2297,10 +2315,7 @@ if view == VIEW_VAL:
 if view == VIEW_DIAG:
     st.info("**What to do:** the diagnostic fills itself in. Review the top-line snapshot and five phases below, then download the **PDF** report. Open “Customize” only to change the KPI, segment or hypothesis.")
     st.markdown("### 30-Day People Analytics & Strategy Diagnostic")
-    st.caption("HR analytics measures what is happening, people analytics explains why, and management consulting turns both into a decision. The 30-day diagnostic covers phases 1 to 4.")
-
-    with st.expander("📈 The analytics ladder: descriptive → diagnostic → predictive → prescriptive"):
-        show_df(pd.DataFrame(ANALYTICS_LADDER))
+    st.caption("HR analytics measures what is happening, people analytics explains why, and management consulting turns both into a decision. The four analytics steps (descriptive, diagnostic, predictive, prescriptive) are built into the five phases.")
 
     _cust = st.expander("Customize the diagnostic (optional)", expanded=False)
     m_col1, m_col2, m_col3 = _cust.columns(3)
@@ -2374,6 +2389,7 @@ if view == VIEW_DIAG:
                     f"""
 <div class="phase-card">
 <div class="phase-title"><span class="phase-badge">{p['phase_num']}</span>{p['title']}</div>
+<div class="track-line"><span class="track-label">Analytics step</span>{p['analytics']}</div>
 <div class="track-line"><span class="track-label">HR Analytics</span>{p['hr_analytics']}</div>
 <div class="track-line"><span class="track-label">People Analytics</span>{p['people_analytics']}</div>
 <div class="track-line"><span class="track-label">Consulting</span>{p['consulting']}</div>
@@ -2513,7 +2529,8 @@ if view == VIEW_SCOPE:
                 key = f"chk_{position}_{num}_{i}"
                 st.session_state.setdefault(key, position in rec)
                 star = "⭐ " if position in rec else ""
-                if st.checkbox(f"{star}{label}  ·  _{track}_", key=key):
+                tag = f" · {ITEM_STEP[label]}" if label in ITEM_STEP else ""
+                if st.checkbox(f"{star}{label}  ·  _{track}{tag}_", key=key):
                     selected[num].append(label)
 
     with st.expander("🤖 AI recommendations (optional)"):
@@ -2533,6 +2550,11 @@ if view == VIEW_SCOPE:
     st.metric("Work items in this proposal", total_items)
     if total_items > limit:
         st.warning(f"That is a lot to commit to for this offer. Consider keeping it to {limit} or fewer.")
+    covered = steps_for([x for v in selected.values() for x in v])
+    st.markdown("**Analytics steps covered:** " + " · ".join(f"{'✅' if x in covered else '⬜'} {x}" for x in LADDER_STEPS))
+    heavy = "Predictive" in covered or "Optimize schedules and resources" in selected["4"]
+    if heavy and position != 2:
+        st.warning("Forecasting and optimization need enough clean history and usually more time. Check the schedule and fee.")
     if empty:
         st.warning(f"Phase {', '.join(empty)} has nothing ticked.")
     tools_choice = st.multiselect("Software to name in the proposal (optional)", PROPOSAL_TOOLS, default=["Power BI"], key="sc_tools")
@@ -2610,7 +2632,7 @@ if view == VIEW_SCOPE:
 # ---------------------------------------------------------------------------
 # Internal 5-phase consultant checklist (not part of the client proposal)
 # ---------------------------------------------------------------------------
-PHASE_CHECKLIST: List[Dict[str, object]] = [
+CONSULTANT_CHECKLIST: List[Dict[str, object]] = [
     {
         "items": ["Decision to be made, in one sentence", "Decision owner and approver named",
                   "2-3 success measures with one definition each", "Hypotheses written so data can disprove them",
@@ -2621,21 +2643,21 @@ PHASE_CHECKLIST: List[Dict[str, object]] = [
     },
     {
         "items": ["Data exports received", "Missing values, duplicates and date gaps checked",
-                  "Sensitive fields masked", "Baseline recorded for each success measure",
+                  "Sensitive fields masked", "Descriptive: KPI views built from reconciled data", "Baseline recorded for each success measure",
                   "Segments chosen (department, shift, tenure)", "External factors noted (events, season, labor market, union rules)"],
         "tip": "Use SWOT by default. Add PESTEL or Five Forces only if outside forces affect the decision.",
         "prompt": "List the data checks and workforce segments I should use to set a baseline, then draft a short SWOT "
                   "with the evidence I would need to support each point.",
     },
     {
-        "items": ["Measures trended against the baseline", "Segments compared", "Each hypothesis tested",
+        "items": ["Measures trended against the baseline", "Segments compared", "Each hypothesis tested", "Diagnostic: drivers and root causes written down",
                   "Sample sizes large enough to trust", "Root cause confirmed with an operator, not data alone"],
         "tip": "Lead with trends and segment gaps. Use VRIN, BCG or Blue Ocean only for a strategy question.",
         "prompt": "For each hypothesis, recommend a suitable statistical test, the minimum data it needs, "
                   "other explanations to rule out and how to say the result in plain language.",
     },
     {
-        "items": ["At least 2 options plus 'do nothing'", "Cost, benefit and risk for each option",
+        "items": ["Predictive (if in scope): forecast tested on unseen data", "At least 2 options plus 'do nothing'", "Cost, benefit and risk for each option",
                   "Fairness check across groups", "Options ranked with RICE", "Owner and approval gate for the chosen option"],
         "tip": "Show assumptions beside every dollar figure and give a low, expected and high case.",
         "prompt": "Build a table comparing the options, including doing nothing, on cost, benefit, risk, fairness and RICE score. "
@@ -2677,8 +2699,9 @@ if view == VIEW_CHECK:
     progress_slot = st.empty()
     rows = []
     tabs = st.tabs([f"{p['phase_num']}. {p['title']}" for p in ENGAGEMENT_PHASES])
-    for tab, phase, extra in zip(tabs, ENGAGEMENT_PHASES, PHASE_CHECKLIST):
+    for tab, phase, extra in zip(tabs, ENGAGEMENT_PHASES, CONSULTANT_CHECKLIST):
         with tab:
+            st.caption(f"Analytics step: {phase['analytics']}")
             open_items = []
             for i, item in enumerate(extra["items"]):  # type: ignore[arg-type]
                 key = f"ck_{phase['phase_num']}_{i}"
