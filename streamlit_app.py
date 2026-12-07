@@ -106,8 +106,8 @@ def logo_image(max_px: int = 256):
 
 
 st.set_page_config(
-    page_title="Marec Insights Studio — People Analytics, AI Validation & Decision Studio",
-    page_icon=logo_image(64) or "🦜",
+    page_title="Marec Insights Studio â€” People Analytics, AI Validation & Decision Studio",
+    page_icon=logo_image(64) or "ðŸ¦œ",
     layout="wide",
 )
 
@@ -423,7 +423,7 @@ ENGAGEMENT_PHASES: List[Dict[str, str]] = [
         "hr_analytics": "Define each metric once.",
         "people_analytics": "Write the questions as testable hypotheses.",
         "consulting": "Agree the decision, owner and success measures.",
-        "tools": "Power BI & Tableau (metric definitions & KPI alignment) · Python (schema & hypothesis validation)",
+        "tools": "Power BI & Tableau (metric definitions & KPI alignment) Â· Python (schema & hypothesis validation)",
     },
     {
         "phase_num": "2",
@@ -432,7 +432,7 @@ ENGAGEMENT_PHASES: List[Dict[str, str]] = [
         "hr_analytics": "Reconcile the data, set the baseline and build KPI views.",
         "people_analytics": "Segment the workforce to see where patterns differ.",
         "consulting": "Run PESTEL, SWOT and Porter's Five Forces.",
-        "tools": "Python (ETL, data health & segment prep) · Tableau & Power BI (baseline & segment visuals)",
+        "tools": "Python (ETL, data health & segment prep) Â· Tableau & Power BI (baseline & segment visuals)",
     },
     {
         "phase_num": "3",
@@ -441,7 +441,7 @@ ENGAGEMENT_PHASES: List[Dict[str, str]] = [
         "hr_analytics": "Benchmark and trend the core metrics.",
         "people_analytics": "Find root causes with segmentation and hypothesis tests.",
         "consulting": "Apply VRIN, the BCG Matrix and Blue Ocean to the options.",
-        "tools": "R Programming (hypothesis testing & statistical inference) · Python (BCG/VRIN modeling) · Tableau & Power BI (trend & distribution comparisons)",
+        "tools": "R Programming (hypothesis testing & statistical inference) Â· Python (BCG/VRIN modeling) Â· Tableau & Power BI (trend & distribution comparisons)",
     },
     {
         "phase_num": "4",
@@ -450,7 +450,7 @@ ENGAGEMENT_PHASES: List[Dict[str, str]] = [
         "hr_analytics": "Put a cost and benefit on each option.",
         "people_analytics": "Forecast where evidence supports it; model scenarios with fairness checks.",
         "consulting": "Rank options with RICE and write the plan.",
-        "tools": "Python (RICE scoring, scenario & fairness modeling) · R Programming (risk & parity checks) · Power BI & Tableau (decision scenario views)",
+        "tools": "Python (RICE scoring, scenario & fairness modeling) Â· R Programming (risk & parity checks) Â· Power BI & Tableau (decision scenario views)",
     },
     {
         "phase_num": "5",
@@ -459,13 +459,13 @@ ENGAGEMENT_PHASES: List[Dict[str, str]] = [
         "hr_analytics": "Deliver a scorecard and dashboard.",
         "people_analytics": "Monitor accuracy and drift, with human approval.",
         "consulting": "Support change management and review results.",
-        "tools": "Power BI & Tableau (executive scorecards & dashboards) · Python (automated drift checks) · R Programming (periodic statistical drift audits)",
+        "tools": "Power BI & Tableau (executive scorecards & dashboards) Â· Python (automated drift checks) Â· R Programming (periodic statistical drift audits)",
     },
 ]
 
 OFFERS: List[Dict[str, object]] = [
     {
-        "tag": "Offer 1 · Signature",
+        "tag": "Offer 1 Â· Signature",
         "name": "Independent AI & Workforce Tool Validation",
         "desc": "Tests an automated scheduling, forecasting or HR AI tool on your own data and rules, then returns a go, fix or hold verdict with a monitoring plan.",
         "duration_weeks": 2,
@@ -543,18 +543,18 @@ DATA_SOURCES: List[str] = [
 HOW_TO_STEPS: List[str] = [
     "**Add your data.** Drag in an Excel, CSV or PDF export (payroll, timekeeping, schedules, HRIS). No file? Sample data is already loaded so you can try everything.",
     "**Pick a task.** Choose what you want to do: clean & mask data, check an AI tool, run a diagnostic, check AI safety, build a scope of engagement & proposal, or view developer code.",
-    "**Review the result.** Sensitive and private fields are masked while numeric values stay intact (0% noise by default). Only open “optional” boxes if you want custom rules or optional noise.",
+    "**Review the result.** Sensitive and private fields are masked while numeric values stay intact (0% noise by default). Only open â€œoptionalâ€ boxes if you want custom rules or optional noise.",
     "**Export & download.** Download datasets as **Excel (`.xlsx`)**, and download all validation reports, diagnostics, checklists, and scope & proposal plans (including WBS & Gantt timeline) as **PDF**.",
     "**Public AI tip.** Use the Masked Data copy (sensitive/private data masked, numbers preserved) for public AI chat boxes, and keep unmasked real data local/restricted.",
 ]
 
-VIEW_CLEAN = "🧹 Clean & mask data"
-VIEW_VAL = "✅ Check an AI tool"
-VIEW_DIAG = "📊 30-day diagnostic"
-VIEW_SAFETY = "🛡️ AI safety checklist"
-VIEW_SCOPE = "📝 Scope of Engagement & Proposal"
-VIEW_DEV = "💻 Developer code"
-VIEW_CHECK = "☑️ 5-phase checklist"
+VIEW_CLEAN = "ðŸ§¹ Clean & mask data"
+VIEW_VAL = "âœ… Check an AI tool"
+VIEW_DIAG = "ðŸ“Š 30-day diagnostic"
+VIEW_SAFETY = "ðŸ›¡ï¸ AI safety checklist"
+VIEW_SCOPE = "ðŸ“ Scope of Engagement & Proposal"
+VIEW_DEV = "ðŸ’» Developer code"
+VIEW_CHECK = "â˜‘ï¸ 5-phase checklist"
 
 PII_PATTERNS: Dict[str, re.Pattern[str]] = {
     "email": re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$"),
@@ -1081,7 +1081,7 @@ def parse_added_items(text: str) -> Tuple[Dict[str, List[str]], List[str]]:
     items: Dict[str, List[str]] = {n: [] for n in PHASE_CHECKLIST}
     skipped: List[str] = []
     for raw in (text or "").splitlines():
-        line = raw.strip().lstrip("-*• ").replace("**", "")
+        line = raw.strip().lstrip("-*â€¢ ").replace("**", "")
         if not line:
             continue
         match = re.match(r"^(?:phase\s*)?([1-5])\s*[:.)\-]\s*(.+)$", line, re.IGNORECASE)
@@ -1838,26 +1838,26 @@ def build_five_phase_execution_pack(
 
     phase_3_df = pd.DataFrame(
         [
-            {"Lens": "HR Analytics — Benchmark & Trend", "DS & BI Tools": "Power BI & Tableau", "Finding": f"`{top_seg}` leads `{metric}` at {top_mean} vs `{low_seg}` at {low_mean} ({spread_ratio}x spread)."},
-            {"Lens": "People Analytics — Separate Causes from Noise", "DS & BI Tools": "R Programming & Python", "Finding": f"Compare `{dataset_label}` ({noise_pct:.0f}% noise) against Cleaned Real baseline before attributing variance."},
-            {"Lens": "Consulting — VRIN & Blue Ocean (ERRC)", "DS & BI Tools": "Python & Tableau", "Finding": "Eliminate manual spreadsheet patching; Reduce unbudgeted spikes; Raise cross-trained coverage; Create repeatable decision pipelines."},
+            {"Lens": "HR Analytics â€” Benchmark & Trend", "DS & BI Tools": "Power BI & Tableau", "Finding": f"`{top_seg}` leads `{metric}` at {top_mean} vs `{low_seg}` at {low_mean} ({spread_ratio}x spread)."},
+            {"Lens": "People Analytics â€” Separate Causes from Noise", "DS & BI Tools": "R Programming & Python", "Finding": f"Compare `{dataset_label}` ({noise_pct:.0f}% noise) against Cleaned Real baseline before attributing variance."},
+            {"Lens": "Consulting â€” VRIN & Blue Ocean (ERRC)", "DS & BI Tools": "Python & Tableau", "Finding": "Eliminate manual spreadsheet patching; Reduce unbudgeted spikes; Raise cross-trained coverage; Create repeatable decision pipelines."},
         ]
     )
 
     phase_4_df = pd.DataFrame(
         [
-            {"Lens": "HR Analytics — Cost & Benefit", "DS & BI Tools": "Python & Power BI", "Action": f"Quantify unit cost vs revenue/output impact on `{metric}` before scaling changes."},
+            {"Lens": "HR Analytics â€” Cost & Benefit", "DS & BI Tools": "Python & Power BI", "Action": f"Quantify unit cost vs revenue/output impact on `{metric}` before scaling changes."},
             {"Lens": "Predictive: Forecast", "DS & BI Tools": "Python & R Programming", "Action": "Forecast demand, attrition or absence only where history supports it, and test on data the model has not seen."},
-            {"Lens": "People Analytics — Scenario, Risk & Fairness", "DS & BI Tools": "R Programming & Python", "Action": "Check group parity across segments so schedule or policy shifts do not create unfair burden."},
-            {"Lens": "Consulting — RICE Ranking & Plan", "DS & BI Tools": "Python & Tableau", "Action": f"Calculated RICE Score = {rice_score} (Reach={reach}, Impact={impact}, Confidence={confidence_pct}%, Effort={effort_weeks} wks)."},
+            {"Lens": "People Analytics â€” Scenario, Risk & Fairness", "DS & BI Tools": "R Programming & Python", "Action": "Check group parity across segments so schedule or policy shifts do not create unfair burden."},
+            {"Lens": "Consulting â€” RICE Ranking & Plan", "DS & BI Tools": "Python & Tableau", "Action": f"Calculated RICE Score = {rice_score} (Reach={reach}, Impact={impact}, Confidence={confidence_pct}%, Effort={effort_weeks} wks)."},
         ]
     )
 
     phase_5_df = pd.DataFrame(
         [
-            {"Lens": "HR Analytics — Scorecard & Dashboard", "DS & BI Tools": "Power BI & Tableau", "Deliverable": f"Publish Power BI DAX, Tableau views & PostgreSQL tables for `{table_name}`."},
-            {"Lens": "People Analytics — Accuracy, Drift & Human Approval", "DS & BI Tools": "Python & R Programming", "Deliverable": "Keep human-in-the-loop sign-off on all model outputs and monitor metric drift."},
-            {"Lens": "Consulting — Change Management & Review", "DS & BI Tools": "Power BI & Tableau", "Deliverable": "30-day diagnostic checkpoint reviewing KPI movement against Phase 1 baseline."},
+            {"Lens": "HR Analytics â€” Scorecard & Dashboard", "DS & BI Tools": "Power BI & Tableau", "Deliverable": f"Publish Power BI DAX, Tableau views & PostgreSQL tables for `{table_name}`."},
+            {"Lens": "People Analytics â€” Accuracy, Drift & Human Approval", "DS & BI Tools": "Python & R Programming", "Deliverable": "Keep human-in-the-loop sign-off on all model outputs and monitor metric drift."},
+            {"Lens": "Consulting â€” Change Management & Review", "DS & BI Tools": "Power BI & Tableau", "Deliverable": "30-day diagnostic checkpoint reviewing KPI movement against Phase 1 baseline."},
         ]
     )
 
@@ -1939,8 +1939,8 @@ def build_five_phase_execution_pack(
 # Sidebar
 # ---------------------------------------------------------------------------
 with st.sidebar:
-    st.header("🦜 Marec Insights Studio")
-    with st.expander("⚙️ Advanced settings (optional)", expanded=False):
+    st.header("ðŸ¦œ Marec Insights Studio")
+    with st.expander("âš™ï¸ Advanced settings (optional)", expanded=False):
         noise_pct = st.slider("Optional numeric noise on masked copy (%)", min_value=0, max_value=50, value=0, step=1)
         sql_prefix = st.text_input("SQL table prefix", value="safe_table_")
         parse_text_cols = st.checkbox("Parse unstructured text columns", value=True)
@@ -1949,14 +1949,14 @@ with st.sidebar:
             st.rerun()
 
     st.divider()
-    st.subheader("🔒 Privacy & Open-Source Exports")
+    st.subheader("ðŸ”’ Privacy & Open-Source Exports")
     st.markdown(f"**Numeric noise:** `{noise_pct}%` *(0% = numbers preserved)*")
     st.caption(
         "Open-source stack: pandas + openpyxl (.xlsx), fpdf2 (.pdf), and plotly (Gantt & charts)."
     )
 
     st.divider()
-    st.subheader("🧰 MAREC Offers")
+    st.subheader("ðŸ§° MAREC Offers")
     for o in OFFERS:
         st.markdown(
             html_block(
@@ -1970,8 +1970,8 @@ with st.sidebar:
             ),
             unsafe_allow_html=True,
         )
-    st.markdown(f"[🌐 marec.site]({SITE_URL}) · [💼 LinkedIn]({LINKEDIN_URL}) · [📄 Dataset & guide (PDF)]({GUIDE_URL})")
-    st.caption(f"{CONTACT_EMAIL} · {CONTACT_PHONE}")
+    st.markdown(f"[ðŸŒ marec.site]({SITE_URL}) Â· [ðŸ’¼ LinkedIn]({LINKEDIN_URL}) Â· [ðŸ“„ Dataset & guide (PDF)]({GUIDE_URL})")
+    st.caption(f"{CONTACT_EMAIL} Â· {CONTACT_PHONE}")
 
 
 # ---------------------------------------------------------------------------
@@ -1985,7 +1985,7 @@ st.markdown(
 <div class="marec-hero">
 {_logo_html}
 <div>
-<div class="marec-kicker">OPERATOR-BUILT · PEOPLE ANALYTICS · DATA SCIENCE · STRATEGY · {TAGLINE.upper()}</div>
+<div class="marec-kicker">OPERATOR-BUILT Â· PEOPLE ANALYTICS Â· DATA SCIENCE Â· STRATEGY Â· {TAGLINE.upper()}</div>
 <div class="marec-title">Marec Insights Studio</div>
 <p class="marec-sub">
 <strong>People analytics</strong> explains what drives outcomes, <strong>data science</strong> forecasts and tests, and
@@ -1994,7 +1994,7 @@ builds structured WBS + Gantt schedules, and exports clean datasets and executiv
 </p>
 <span class="chip">Excel (.xlsx) &amp; signed PDF proposals</span>
 <span class="chip">WBS + Gantt Timeline (Plotly)</span>
-<span class="chip">Sensitive data masked · numbers preserved</span>
+<span class="chip">Sensitive data masked Â· numbers preserved</span>
 </div>
 </div>
 """
@@ -2006,11 +2006,11 @@ builds structured WBS + Gantt schedules, and exports clean datasets and executiv
 # ---------------------------------------------------------------------------
 # Shared data intake
 # ---------------------------------------------------------------------------
-with st.expander("📖 How to use this app (5 quick steps)", expanded=True):
+with st.expander("ðŸ“– How to use this app (5 quick steps)", expanded=True):
     for _i, _step in enumerate(HOW_TO_STEPS, start=1):
         st.markdown(f"{_i}. {_step}")
 
-st.markdown("### Step 1 · Add your data")
+st.markdown("### Step 1 Â· Add your data")
 uploaded_files = st.file_uploader(
     "Drag in an Excel, CSV or PDF file (or skip to use the sample data)",
     type=["xlsx", "xls", "csv", "pdf"],
@@ -2025,15 +2025,15 @@ if len(_table_names) > 1:
     selected_table = st.selectbox(
         "Which sheet or file do you want to work with?",
         options=_table_names,
-        format_func=lambda name: f"{name} ({sources_map[name].shape[0]} rows × {sources_map[name].shape[1]} cols)",
+        format_func=lambda name: f"{name} ({sources_map[name].shape[0]} rows Ã— {sources_map[name].shape[1]} cols)",
     )
 else:
     selected_table = _table_names[0]
-    st.caption(f"Working with: `{selected_table}` ({sources_map[selected_table].shape[0]} rows × {sources_map[selected_table].shape[1]} cols)")
+    st.caption(f"Working with: `{selected_table}` ({sources_map[selected_table].shape[0]} rows Ã— {sources_map[selected_table].shape[1]} cols)")
 
 raw_table_df = sources_map[selected_table]
 
-st.markdown("### Step 2 · What do you want to do?")
+st.markdown("### Step 2 Â· What do you want to do?")
 # Keep checklist ticks when switching tasks or offers
 for _k in list(st.session_state.keys()):
     if str(_k).startswith(("chk_", "cust_")):
@@ -2051,7 +2051,7 @@ custom_hints_list: List[str] = []
 custom_regex_patterns: List[Tuple[str, re.Pattern[str]]] = []
 
 if view == VIEW_CLEAN:
-    with st.expander("🧩 Custom masking rules for HIPAA, payroll & IP (optional)", expanded=False):
+    with st.expander("ðŸ§© Custom masking rules for HIPAA, payroll & IP (optional)", expanded=False):
         c_hints_raw = st.text_input(
             "Extra sensitive column name keywords (comma-separated)",
             value="badge_id, pt_code, cap_rate, room_block_rule",
@@ -2096,14 +2096,14 @@ if view == VIEW_CLEAN:
         "**What to do:** download **Excel (`.xlsx`)** with zero setup. "
         "Keep Cleaned Real restricted for internal/local use, and use **Masked Data (Numbers Preserved)** for public AI chat boxes."
     )
-    st.markdown(f"### 📋 Data Health Scorecard: `{selected_table}`")
+    st.markdown(f"### ðŸ“‹ Data Health Scorecard: `{selected_table}`")
     h1, h2, h3, h4 = st.columns(4)
     h1.metric("Completeness", f"{scorecard.completeness_pct}%")
     h2.metric("Missing Values", scorecard.missing_values)
     h3.metric("Duplicate Rows", scorecard.duplicate_rows)
     h4.metric("PII / Sensitive Columns", scorecard.pii_risk_columns)
 
-    with st.expander("🔎 Masking Audit Summary (verify what was protected)", expanded=False):
+    with st.expander("ðŸ”Ž Masking Audit Summary (verify what was protected)", expanded=False):
         st.write(
             f"- **Pseudonymized columns (`MASK_XXXXXX`):** "
             f"{', '.join(scorecard.pii_column_names) if scorecard.pii_column_names else 'None detected'}"
@@ -2121,21 +2121,21 @@ if view == VIEW_CLEAN:
     combined_xlsx = build_excel_bytes({"Cleaned_Real": cleaned_df, "Masked_Safe": sanitized_df})
     if combined_xlsx is not None:
         dl_button(
-            "📊 Download Combined Excel Workbook (.xlsx — Cleaned_Real + Masked_Safe tabs)",
+            "ðŸ“Š Download Combined Excel Workbook (.xlsx â€” Cleaned_Real + Masked_Safe tabs)",
             combined_xlsx,
             f"{selected_table}_Workbook_{date.today().isoformat()}.xlsx",
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             f"dl_xlsx_both_{sig}",
         )
 
-    st.markdown(f"### Comparative Review ({len(cleaned_df)} rows, {len(cleaned_df.columns)} cols — structure preserved)")
+    st.markdown(f"### Comparative Review ({len(cleaned_df)} rows, {len(cleaned_df.columns)} cols â€” structure preserved)")
     comp_l, comp_r = st.columns(2)
     with comp_l:
-        st.markdown("#### 🧹 Cleaned & Structured Real Data (keep restricted)")
+        st.markdown("#### ðŸ§¹ Cleaned & Structured Real Data (keep restricted)")
         real_xlsx = build_excel_bytes({"Cleaned_Real": cleaned_df})
         if real_xlsx is not None:
             dl_button(
-                "📥 Download Cleaned Real (.xlsx)",
+                "ðŸ“¥ Download Cleaned Real (.xlsx)",
                 real_xlsx,
                 f"{selected_table}_Cleaned_Real.xlsx",
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -2145,11 +2145,11 @@ if view == VIEW_CLEAN:
 
     with comp_r:
         masked_hdr_note = "numbers preserved" if noise_pct == 0 else f"{noise_pct}% noise"
-        st.markdown(f"#### 🔒 Masked Data — {masked_hdr_note} (safe for public AI chat)")
+        st.markdown(f"#### ðŸ”’ Masked Data â€” {masked_hdr_note} (safe for public AI chat)")
         masked_xlsx = build_excel_bytes({"Masked_Safe": sanitized_df})
         if masked_xlsx is not None:
             dl_button(
-                f"📥 Download Masked Safe (.xlsx — {masked_hdr_note})",
+                f"ðŸ“¥ Download Masked Safe (.xlsx â€” {masked_hdr_note})",
                 masked_xlsx,
                 f"{selected_table}_Masked_Safe_{noise_pct}pctNoise.xlsx",
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -2157,7 +2157,7 @@ if view == VIEW_CLEAN:
             )
         show_df(sanitized_df)
 
-    with st.expander("🤖 Copy-paste prompt for public AI chat boxes (masked data only)", expanded=False):
+    with st.expander("ðŸ¤– Copy-paste prompt for public AI chat boxes (masked data only)", expanded=False):
         ai_brief = build_public_ai_brief(selected_table, sanitized_df, float(noise_pct), scorecard.pii_column_names)
         st.code(ai_brief, language="markdown")
 
@@ -2178,7 +2178,7 @@ if view == VIEW_CLEAN:
     else:
         st.info("No numeric columns detected in this source for distribution comparison.")
 
-    with st.expander("🛡️ How MAREC protects HR, HIPAA & IP data before public AI review"):
+    with st.expander("ðŸ›¡ï¸ How MAREC protects HR, HIPAA & IP data before public AI review"):
         st.markdown(
             "1. **Mask sensitive & private fields while keeping numbers intact.** PII, HR/payroll fields, HIPAA/medical terms, IP terms, and inline patterns are masked (`MASK_XXXXXX` / `[TAG_MASKED]`) while preserving numbers (`0%` noise by default).\n"
             "2. **Review safely in public AI chat boxes.** Share the masked Excel sheet or brief with public AI tools without exposing personal, HR, HIPAA, or proprietary identifiers.\n"
@@ -2188,7 +2188,7 @@ if view == VIEW_CLEAN:
         st.write(f"- **Numeric noise:** {noise_pct}% ({'numbers unchanged' if noise_pct == 0 else 'noise applied'}).")
         st.write(f"- **Unstructured text parsing:** {'Enabled' if parse_text_cols else 'Disabled'}.")
         st.write("- **Human in the loop:** monitor accuracy and drift, with human approval before operational changes.")
-        st.caption("General guidance, not legal advice. HR, HIPAA, privacy, and IP rules vary—verify policies with qualified counsel.")
+        st.caption("General guidance, not legal advice. HR, HIPAA, privacy, and IP rules varyâ€”verify policies with qualified counsel.")
 
 
 # ---------------------------------------------------------------------------
@@ -2260,9 +2260,9 @@ if view == VIEW_VAL:
             st.warning("No usable numeric rows after cleaning. Check the selected columns.")
         else:
             msg = {
-                "GO": "✅ GO: the tool passed every check. You can rely on it, with the monitoring plan in the report.",
-                "FIX": "🟡 FIX: the tool is close but failed one or two checks. Ask the vendor to fix them, then re-run this check.",
-                "HOLD": "🔴 HOLD: do not rely on the tool yet. Several checks failed or accuracy is far off.",
+                "GO": "âœ… GO: the tool passed every check. You can rely on it, with the monitoring plan in the report.",
+                "FIX": "ðŸŸ¡ FIX: the tool is close but failed one or two checks. Ask the vendor to fix them, then re-run this check.",
+                "HOLD": "ðŸ”´ HOLD: do not rely on the tool yet. Several checks failed or accuracy is far off.",
             }[res.verdict]
             if res.verdict == "GO":
                 st.success(msg)
@@ -2293,7 +2293,7 @@ if view == VIEW_VAL:
             val_pdf = generate_validation_pdf_bytes(res, tool_name, selected_table, reviewer, lens)
             if val_pdf is not None:
                 dl_button(
-                    "📄 Download Validation Report (.pdf)",
+                    "ðŸ“„ Download Validation Report (.pdf)",
                     val_pdf,
                     f"marec_tool_validation_{selected_table}.pdf",
                     "application/pdf",
@@ -2313,7 +2313,7 @@ if view == VIEW_VAL:
 # Tab 3: Offer 2 diagnostic (PDF report)
 # ---------------------------------------------------------------------------
 if view == VIEW_DIAG:
-    st.info("**What to do:** the diagnostic fills itself in. Review the top-line snapshot and five phases below, then download the **PDF** report. Open “Customize” only to change the KPI, segment or hypothesis.")
+    st.info("**What to do:** the diagnostic fills itself in. Review the top-line snapshot and five phases below, then download the **PDF** report. Open â€œCustomizeâ€ only to change the KPI, segment or hypothesis.")
     st.markdown("### 30-Day People Analytics & Strategy Diagnostic")
     st.caption("HR analytics measures what is happening, people analytics explains why, and management consulting turns both into a decision. The four analytics steps (descriptive, diagnostic, predictive, prescriptive) are built into the five phases.")
 
@@ -2362,17 +2362,17 @@ if view == VIEW_DIAG:
 
     tab_phases, tab_p12, tab_p3, tab_p45 = st.tabs(
         [
-            "🧭 5-Phase Blueprint",
-            "1–2: Frame & Baseline (PESTEL/SWOT/5 Forces)",
+            "ðŸ§­ 5-Phase Blueprint",
+            "1â€“2: Frame & Baseline (PESTEL/SWOT/5 Forces)",
             "3: Diagnose (Hypothesis, VRIN, BCG, Blue Ocean)",
-            "4–5: Decide & Act (RICE, Fairness, Monitor)",
+            "4â€“5: Decide & Act (RICE, Fairness, Monitor)",
         ]
     )
 
     with tab_phases:
         if exec_pack["pdf_bytes"] is not None:
             dl_button(
-                "📄 Download Complete 5-Phase Diagnostic Report (.pdf)",
+                "ðŸ“„ Download Complete 5-Phase Diagnostic Report (.pdf)",
                 exec_pack["pdf_bytes"],
                 f"marec_5phase_diagnostic_{selected_table}.pdf",
                 "application/pdf",
@@ -2393,7 +2393,7 @@ if view == VIEW_DIAG:
 <div class="track-line"><span class="track-label">HR Analytics</span>{p['hr_analytics']}</div>
 <div class="track-line"><span class="track-label">People Analytics</span>{p['people_analytics']}</div>
 <div class="track-line"><span class="track-label">Consulting</span>{p['consulting']}</div>
-<div class="track-tools">Tools (Python · R Programming · Power BI · Tableau): {p['tools']}</div>
+<div class="track-tools">Tools (Python Â· R Programming Â· Power BI Â· Tableau): {p['tools']}</div>
 </div>
 """
                 ),
@@ -2407,7 +2407,7 @@ if view == VIEW_DIAG:
         show_df(exec_pack["phase_2_df"])
 
     with tab_p3:
-        st.markdown("#### Phase 3: Diagnose — Benchmarks, Hypothesis Testing, VRIN & Blue Ocean")
+        st.markdown("#### Phase 3: Diagnose â€” Benchmarks, Hypothesis Testing, VRIN & Blue Ocean")
         show_df(exec_pack["phase_3_df"])
         st.markdown("#### BCG Matrix Positioning")
         if not exec_pack["bcg_df"].empty:
@@ -2459,7 +2459,7 @@ if view == VIEW_SAFETY:
     checklist_pdf = generate_safety_checklist_pdf_bytes(vendor_name, safeguard_checks, vendor_checks, vendor_notes)
     if checklist_pdf is not None:
         dl_button(
-            "📄 Download AI Readiness & Vendor Checklist (.pdf)",
+            "ðŸ“„ Download AI Readiness & Vendor Checklist (.pdf)",
             checklist_pdf,
             "marec_ai_vendor_checklist.pdf",
             "application/pdf",
@@ -2499,7 +2499,7 @@ if view == VIEW_SCOPE:
     notice_days = f3.number_input("Termination notice (days)", 0, 60, 14, key="sc_notice")
     fee_note = st.text_input("Fee note (optional)", key="sc_fee_note", placeholder="e.g. Travel billed at cost with prior approval")
 
-    with st.expander("💰 Value case: what overtime reduction could be worth (optional)"):
+    with st.expander("ðŸ’° Value case: what overtime reduction could be worth (optional)"):
         v1, v2 = st.columns(2)
         ot_spend = v1.number_input("Client's annual overtime spend (USD)", min_value=0, value=0, step=10000, key="sc_ot")
         ot_cut = v2.slider("Target reduction (%)", 1, 30, 8, key="sc_otcut")
@@ -2510,12 +2510,12 @@ if view == VIEW_SCOPE:
             m1, m2 = st.columns(2)
             m1.metric("Estimated annual value", f"${saving:,.0f}")
             if fee_amount:
-                m2.metric("Value ÷ fee", f"{saving / fee_amount:.1f}x")
+                m2.metric("Value Ã· fee", f"{saving / fee_amount:.1f}x")
 
     st.markdown("#### 5-Phase checklist: tick what goes into the proposal")
-    st.caption("⭐ = recommended for this offer (already ticked). Only ticked and added items appear in the proposal.")
+    st.caption("â­ = recommended for this offer (already ticked). Only ticked and added items appear in the proposal.")
     position = [str(o["name"]) for o in OFFERS].index(offer_choice)
-    if st.button("↺ Reset to recommended", key="reset_checklist"):
+    if st.button("â†º Reset to recommended", key="reset_checklist"):
         for num, options in PHASE_CHECKLIST.items():
             for i, (_, _, rec) in enumerate(options):
                 st.session_state[f"chk_{position}_{num}_{i}"] = position in rec
@@ -2528,12 +2528,12 @@ if view == VIEW_SCOPE:
             for i, (track, label, rec) in enumerate(PHASE_CHECKLIST[num]):
                 key = f"chk_{position}_{num}_{i}"
                 st.session_state.setdefault(key, position in rec)
-                star = "⭐ " if position in rec else ""
-                tag = f" · {ITEM_STEP[label]}" if label in ITEM_STEP else ""
-                if st.checkbox(f"{star}{label}  ·  _{track}{tag}_", key=key):
+                star = "â­ " if position in rec else ""
+                tag = f" Â· {ITEM_STEP[label]}" if label in ITEM_STEP else ""
+                if st.checkbox(f"{star}{label}  Â·  _{track}{tag}_", key=key):
                     selected[num].append(label)
 
-    with st.expander("🤖 AI recommendations (optional)"):
+    with st.expander("ðŸ¤– AI recommendations (optional)"):
         st.markdown("**1.** Copy this prompt into your AI chat. It leaves out the client's name, but check the decision and tool text first.")
         st.code(build_ai_prompt(offer, client_type, decision_text, tool_text, data_choice, selected), language="text")
         st.markdown("**2.** Paste the suggestions you want to keep below, one per line, starting with the phase number.")
@@ -2551,7 +2551,7 @@ if view == VIEW_SCOPE:
     if total_items > limit:
         st.warning(f"That is a lot to commit to for this offer. Consider keeping it to {limit} or fewer.")
     covered = steps_for([x for v in selected.values() for x in v])
-    st.markdown("**Analytics steps covered:** " + " · ".join(f"{'✅' if x in covered else '⬜'} {x}" for x in LADDER_STEPS))
+    st.markdown("**Analytics steps covered:** " + " Â· ".join(f"{'âœ…' if x in covered else 'â¬œ'} {x}" for x in LADDER_STEPS))
     heavy = "Predictive" in covered or "Optimize schedules and resources" in selected["4"]
     if heavy and position != 2:
         st.warning("Forecasting and optimization need enough clean history and usually more time. Check the schedule and fee.")
@@ -2620,13 +2620,13 @@ if view == VIEW_SCOPE:
     with d1:
         if pdf_bytes is not None:
             state = "Signed" if signature_png else "Draft"
-            dl_button(f"📄 Download {state} Proposal (.pdf)", pdf_bytes, f"MAREC_Proposal_{slug}_{state}.pdf", "application/pdf", "dl_scope_pdf")
+            dl_button(f"ðŸ“„ Download {state} Proposal (.pdf)", pdf_bytes, f"MAREC_Proposal_{slug}_{state}.pdf", "application/pdf", "dl_scope_pdf")
         else:
             st.warning("Install `fpdf2` to enable PDF proposals.")
     with d2:
-        dl_button("🖼️ Download WBS image (.png)", wbs_png, f"MAREC_WBS_{slug}.png", "image/png", "dl_wbs_png")
+        dl_button("ðŸ–¼ï¸ Download WBS image (.png)", wbs_png, f"MAREC_WBS_{slug}.png", "image/png", "dl_wbs_png")
     with d3:
-        dl_button("🖼️ Download Gantt image (.png)", gantt_png, f"MAREC_Gantt_{slug}.png", "image/png", "dl_gantt_png")
+        dl_button("ðŸ–¼ï¸ Download Gantt image (.png)", gantt_png, f"MAREC_Gantt_{slug}.png", "image/png", "dl_gantt_png")
 
 
 # ---------------------------------------------------------------------------
@@ -2719,7 +2719,7 @@ if view == VIEW_CHECK:
     progress_slot.progress(completed / len(rows), text=f"{completed} of {len(rows)} items done")
     checklist_xlsx = build_excel_bytes({"Phase_Checklist": pd.DataFrame(rows)})
     if checklist_xlsx is not None:
-        dl_button("📊 Save checklist progress (.xlsx)", checklist_xlsx, "MAREC_5_Phase_Checklist.xlsx",
+        dl_button("ðŸ“Š Save checklist progress (.xlsx)", checklist_xlsx, "MAREC_5_Phase_Checklist.xlsx",
                   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "dl_checklist")
     st.caption("Ticks last only for this browser session. Save the file to keep a record. Check AI output before using it.")
 
@@ -2731,7 +2731,7 @@ if view == VIEW_DEV:
     st.info("**Optional:** only needed if you are handing code to a developer.")
     st.markdown("### Developer Integration Studio")
     dev_tab1, dev_tab2, dev_tab3, dev_tab4, dev_tab5 = st.tabs(
-        ["📄 Schema Brief", "🐍 Python", "📊 R", "🐘 PostgreSQL DDL", "📈 Power BI"]
+        ["ðŸ“„ Schema Brief", "ðŸ Python", "ðŸ“Š R", "ðŸ˜ PostgreSQL DDL", "ðŸ“ˆ Power BI"]
     )
     artifacts = generate_dev_artifacts(
         table_name=selected_table,
@@ -2754,8 +2754,28 @@ if view == VIEW_DEV:
 
 
 st.markdown(
-    f'<div class="marec-footer">Marec Insights Studio · {TAGLINE} · People Analytics, Data Science &amp; Management Consulting · Las Vegas, NV · '
-    f'Founded by {FOUNDER_NAME} · {CONTACT_EMAIL} · {CONTACT_PHONE} · '
+    f'<div class="marec-footer">Marec Insights Studio Â· {TAGLINE} Â· People Analytics, Data Science &amp; Management Consulting Â· Las Vegas, NV Â· '
+    f'Founded by {FOUNDER_NAME} Â· {CONTACT_EMAIL} Â· {CONTACT_PHONE} Â· '
     f'<a href="{SITE_URL}" style="color:#67E8F9;">marec.site</a></div>',
     unsafe_allow_html=True,
 )
+import zipfile
+
+def build_app_zip_bytes() -> bytes:
+    """Packages streamlit_app.py, requirements.txt, HOW_TO_USE.md, config, and assets into a .zip."""
+    buf = io.BytesIO()
+    include_files = [
+        APP_DIR / "streamlit_app.py",
+        APP_DIR / "requirements.txt",
+        APP_DIR / "HOW_TO_USE.md",
+        APP_DIR / ".streamlit" / "config.toml",
+    ]
+    if (APP_DIR / "assets").exists():
+        for p in sorted((APP_DIR / "assets").iterdir()):
+            if p.is_file() and not p.name.startswith("_tmp_"):
+                include_files.append(p)
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for fpath in include_files:
+            if fpath.exists():
+                zf.write(fpath, arcname=str(fpath.relative_to(APP_DIR)))
+    return buf.getvalue()
