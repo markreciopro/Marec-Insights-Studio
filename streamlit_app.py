@@ -251,6 +251,10 @@ def _load_gcp_service_account_info() -> Optional[dict]:
     return None
 
 
+def has_gsheets_credentials() -> bool:
+    return gspread is not None and Credentials is not None and _load_gcp_service_account_info() is not None
+
+
 def export_dataframe_to_google_sheet(
     df: pd.DataFrame,
     sheet_title: str,
@@ -260,8 +264,7 @@ def export_dataframe_to_google_sheet(
     if gspread is None or Credentials is None:
         return (
             False,
-            "Install `gspread` and `google-auth` (`pip install gspread google-auth`) to enable Google Sheets export, "
-            "or use the one-click Excel (`.xlsx`) download buttons right next to it.",
+            "Google Sheets packages (`gspread`, `google-auth`) are not installed. Use the `.xlsx` download button above.",
             None,
         )
 
@@ -269,8 +272,7 @@ def export_dataframe_to_google_sheet(
     if not sa_info:
         return (
             False,
-            "No Google service account credentials found for Google Sheets API. You can download `.xlsx` immediately with zero setup, "
-            "or add `[gcp_service_account]` to `.streamlit/secrets.toml` / `gcp_service_account.json` for Google Sheets.",
+            "No Google service account configured yet. Use `.xlsx` above for instant download, or add `[gcp_service_account]` in `.streamlit/secrets.toml`.",
             None,
         )
 
@@ -338,60 +340,75 @@ def _latin1_safe(text: str) -> str:
     return out.encode("latin-1", errors="replace").decode("latin-1")
 
 
+def _break_long_tokens(text: str, max_token_len: int = 38) -> str:
+    parts = []
+    for tok in str(text).split(" "):
+        if len(tok) > max_token_len:
+            parts.extend([tok[i : i + max_token_len] for i in range(0, len(tok), max_token_len)])
+        else:
+            parts.append(tok)
+    return " ".join(parts)
+
+
 class _MarecPDF(FPDF if FPDF is not None else object):
     def __init__(self, doc_kicker: str, doc_title: str) -> None:
         super().__init__(orientation="P", unit="mm", format="Letter")
         self.doc_kicker = doc_kicker
         self.doc_title = doc_title
-        self.set_auto_page_break(auto=True, margin=16)
+        self.set_margins(left=14.0, top=14.0, right=14.0)
+        self.set_auto_page_break(auto=True, margin=16.0)
+
+    def _full_text_width(self) -> float:
+        return max(self.w - self.l_margin - self.r_margin, 60.0)
 
     def add_branded_cover_header(self) -> None:
         self.add_page()
         self.set_fill_color(9, 21, 46)
-        self.rect(0, 0, 216, 36, style="F")
+        self.rect(0, 0, self.w, 36, style="F")
 
         logo_bytes = _logo_resized(160)
-        text_x = 14.0
+        text_x = self.l_margin
         if logo_bytes and Image is not None:
             try:
                 tmp_logo = APP_DIR / "_tmp_pdf_logo.png"
                 tmp_logo.write_bytes(logo_bytes)
-                self.image(str(tmp_logo), x=14, y=6, w=22, h=22)
-                text_x = 40.0
+                self.image(str(tmp_logo), x=self.l_margin, y=6, w=22, h=22)
+                text_x = self.l_margin + 26.0
                 try:
                     tmp_logo.unlink(missing_ok=True)
                 except Exception:
                     pass
             except Exception:
-                text_x = 14.0
+                text_x = self.l_margin
 
+        hdr_w = max(self.w - text_x - self.r_margin, 60.0)
         self.set_xy(text_x, 7)
         self.set_text_color(34, 211, 238)
         self.set_font("Helvetica", "B", 9)
-        self.cell(0, 4, _latin1_safe(self.doc_kicker), ln=True)
+        self.cell(hdr_w, 4, _latin1_safe(self.doc_kicker), ln=1)
 
-        self.set_x(text_x)
+        self.set_xy(text_x, 11.5)
         self.set_text_color(255, 255, 255)
-        self.set_font("Helvetica", "B", 13.5)
-        self.cell(0, 6, _latin1_safe(self.doc_title[:68]), ln=True)
+        self.set_font("Helvetica", "B", 13)
+        self.cell(hdr_w, 6, _latin1_safe(self.doc_title[:68]), ln=1)
 
-        self.set_x(text_x)
+        self.set_xy(text_x, 18)
         self.set_text_color(203, 213, 225)
         self.set_font("Helvetica", "", 8.5)
         self.cell(
-            0,
-            5,
+            hdr_w,
+            4.5,
             _latin1_safe(f"Prepared by: {FOUNDER_NAME} ({FOUNDER_ROLE}) | Date: {date.today().isoformat()}"),
-            ln=True,
+            ln=1,
         )
-        self.set_x(text_x)
+        self.set_xy(text_x, 22.8)
         self.cell(
-            0,
+            hdr_w,
             4.5,
             _latin1_safe(f"Email: {CONTACT_EMAIL} | Phone: {CONTACT_PHONE} | Web: marec.site | linkedin.com/in/marecio"),
-            ln=True,
+            ln=1,
         )
-        self.set_y(42)
+        self.set_xy(self.l_margin, 42)
         self.set_text_color(15, 23, 42)
 
     def section_heading(self, title: str) -> None:
@@ -400,9 +417,9 @@ class _MarecPDF(FPDF if FPDF is not None else object):
         self.set_x(self.l_margin)
         self.set_font("Helvetica", "B", 11)
         self.set_text_color(9, 35, 71)
-        self.cell(0, 7, _latin1_safe(title), ln=True)
+        self.cell(self._full_text_width(), 7, _latin1_safe(title), ln=1)
         self.set_draw_color(34, 211, 238)
-        self.line(14, self.get_y(), 202, self.get_y())
+        self.line(self.l_margin, self.get_y(), self.w - self.r_margin, self.get_y())
         self.ln(2.5)
         self.set_text_color(30, 41, 59)
         self.set_font("Helvetica", "", 9.2)
@@ -410,28 +427,32 @@ class _MarecPDF(FPDF if FPDF is not None else object):
     def kv_row(self, label: str, value: str) -> None:
         self.set_x(self.l_margin)
         label_w = 48.0
-        avail_w = max(self.w - self.r_margin - (self.l_margin + label_w), 40.0)
+        avail_w = max(self._full_text_width() - label_w, 40.0)
         y_start = self.get_y()
         self.set_font("Helvetica", "B", 9.2)
         self.cell(label_w, 5.2, _latin1_safe(f"{label}:"), ln=0)
         self.set_xy(self.l_margin + label_w, y_start)
         self.set_font("Helvetica", "", 9.2)
-        self.multi_cell(avail_w, 5.2, _latin1_safe(value or "N/A"))
+        safe_val = _break_long_tokens(_latin1_safe(value or "N/A"), max_token_len=36)
+        self.multi_cell(avail_w, 5.2, safe_val)
         self.set_x(self.l_margin)
 
     def body_text(self, text: str) -> None:
         self.set_x(self.l_margin)
         self.set_font("Helvetica", "", 9.2)
         self.set_text_color(30, 41, 59)
-        self.multi_cell(0, 5.0, _latin1_safe(text))
+        safe_txt = _break_long_tokens(_latin1_safe(text), max_token_len=45)
+        self.multi_cell(self._full_text_width(), 5.0, safe_txt)
         self.ln(1.5)
 
     def bullet_list(self, items: List[str]) -> None:
         self.set_font("Helvetica", "", 9.0)
         self.set_text_color(30, 41, 59)
+        w = self._full_text_width()
         for item in items:
             self.set_x(self.l_margin)
-            self.multi_cell(0, 5.0, _latin1_safe(f"* {item}"))
+            safe_item = _break_long_tokens(_latin1_safe(f"* {item}"), max_token_len=45)
+            self.multi_cell(w, 5.0, safe_item)
         self.ln(1.5)
 
     def render_table(self, df: pd.DataFrame, col_widths: Optional[List[float]] = None) -> None:
@@ -440,9 +461,12 @@ class _MarecPDF(FPDF if FPDF is not None else object):
             return
         cols = [str(c) for c in df.columns]
         n = len(cols)
-        usable_w = 188.0
+        usable_w = self._full_text_width()
         if not col_widths or len(col_widths) != n:
             col_widths = [usable_w / n] * n
+        else:
+            scale = usable_w / max(sum(col_widths), 1.0)
+            col_widths = [w * scale for w in col_widths]
 
         if self.get_y() > 240:
             self.add_page()
@@ -477,7 +501,7 @@ class _MarecPDF(FPDF if FPDF is not None else object):
         self.set_font("Helvetica", "I", 8.2)
         self.set_text_color(71, 85, 105)
         self.multi_cell(
-            0,
+            self._full_text_width(),
             4.5,
             _latin1_safe(
                 f"Prepared by {FOUNDER_NAME}, {FOUNDER_ROLE} - MAREC Insights | {CONTACT_EMAIL} | {CONTACT_PHONE} | marec.site. "
@@ -626,7 +650,7 @@ DATA_SOURCES: List[str] = [
 ]
 
 HOW_TO_STEPS: List[str] = [
-    "**Add your data.** Drag in an Excel, CSV or PDF export (payroll, timekeeping, schedules, HRIS). No file? Skip this: sample data is already loaded so you can try everything.",
+    "**Add your data.** Drag in an Excel, CSV or PDF export (payroll, timekeeping, schedules, HRIS). No file? Sample data is already loaded so you can try everything.",
     "**Pick a task.** Choose what you want to do: clean & mask data, check an AI tool, run a diagnostic, check AI safety, scope an engagement, or view developer code.",
     "**Review the result.** Sensitive and private fields are masked while numeric values stay intact (0% noise by default). Only open “optional” boxes if you want custom rules or optional noise.",
     "**Export & download.** Download datasets as **Excel (`.xlsx`)** (zero setup) or export to **Google Sheets**, and download all validation reports, diagnostics, checklists, and scope & proposal plans as **PDF**.",
@@ -1674,6 +1698,7 @@ def build_five_phase_execution_pack(
         "top_seg": top_seg,
         "top_mean": top_mean,
         "spread_ratio": spread_ratio,
+        "overall_mean": overall_mean,
         "blueprint_df": blueprint_df,
         "phase_1_df": phase_1_df,
         "phase_2_df": phase_2_df,
@@ -1868,11 +1893,17 @@ if view == VIEW_CLEAN:
     combined_xlsx = build_excel_bytes({"Cleaned_Real": cleaned_df, "Masked_Safe": sanitized_df})
     if combined_xlsx is not None:
         dl_button(
-            f"📊 Download Combined Excel Workbook (.xlsx — Cleaned_Real + Masked_Safe tabs)",
+            "📊 Download Combined Excel Workbook (.xlsx — Cleaned_Real + Masked_Safe tabs)",
             combined_xlsx,
             f"{selected_table}_Workbook_{date.today().isoformat()}.xlsx",
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             f"dl_xlsx_both_{sig}",
+        )
+
+    if not has_gsheets_credentials():
+        st.caption(
+            "Tip: `.xlsx` downloads work immediately with zero setup. To enable direct Google Sheets API creation, "
+            "add `[gcp_service_account]` to `.streamlit/secrets.toml` or place `gcp_service_account.json` in the app folder."
         )
 
     st.markdown(f"### Comparative Review ({len(cleaned_df)} rows, {len(cleaned_df.columns)} cols — structure preserved)")
@@ -1882,7 +1913,7 @@ if view == VIEW_CLEAN:
         real_xlsx = build_excel_bytes({"Cleaned_Real": cleaned_df})
         if real_xlsx is not None:
             dl_button(
-                f"📥 Download Cleaned Real (.xlsx)",
+                "📥 Download Cleaned Real (.xlsx)",
                 real_xlsx,
                 f"{selected_table}_Cleaned_Real.xlsx",
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -1900,7 +1931,7 @@ if view == VIEW_CLEAN:
             if ok_r and url_r:
                 st.success(f"{msg_r} [Open Cleaned Real Google Sheet]({url_r})")
             else:
-                st.warning(msg_r)
+                st.caption(msg_r)
         show_df(cleaned_df)
 
     with comp_r:
@@ -1927,7 +1958,7 @@ if view == VIEW_CLEAN:
             if ok_f and url_f:
                 st.success(f"{msg_f} [Open Masked Data Google Sheet]({url_f})")
             else:
-                st.warning(msg_f)
+                st.caption(msg_f)
         show_df(sanitized_df)
 
     with st.expander("🤖 Copy-paste prompt for public AI chat boxes (masked data only)", expanded=False):
@@ -2086,7 +2117,7 @@ if view == VIEW_VAL:
 # Tab 3: Offer 2 diagnostic (PDF report)
 # ---------------------------------------------------------------------------
 if view == VIEW_DIAG:
-    st.info("**What to do:** the diagnostic fills itself in. Review the five phases below, then download the **PDF** report. Open “Customize” only to change the KPI, segment or hypothesis.")
+    st.info("**What to do:** the diagnostic fills itself in. Review the top-line snapshot and five phases below, then download the **PDF** report. Open “Customize” only to change the KPI, segment or hypothesis.")
     st.markdown("### 30-Day People Analytics & Strategy Diagnostic")
     st.caption("HR analytics measures what is happening, people analytics explains why, and management consulting turns both into a decision. The 30-day diagnostic covers phases 1 to 4.")
 
@@ -2129,6 +2160,12 @@ if view == VIEW_DIAG:
         confidence_pct=int(r_conf),
         effort_weeks=float(r_eff),
     )
+
+    s1, s2, s3, s4 = st.columns(4)
+    s1.metric("RICE Priority Score", exec_pack["rice_score"])
+    s2.metric("Top Segment", exec_pack["top_seg"])
+    s3.metric("Segment Spread", f"{exec_pack['spread_ratio']}x")
+    s4.metric("Records Evaluated", len(active_ins_df))
 
     tab_phases, tab_p12, tab_p3, tab_p45 = st.tabs(
         [
