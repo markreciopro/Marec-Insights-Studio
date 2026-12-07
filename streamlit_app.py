@@ -201,6 +201,28 @@ def dl_button(label: str, data, file_name: str, mime: str, key: str) -> None:
         st.download_button(label, data=data, file_name=file_name, mime=mime, key=key, use_container_width=True)
 
 
+def _excel_sheet_safe_name(raw_name: str) -> str:
+    cleaned = re.sub(r"[\[\]:*?/\\]+", "_", str(raw_name)).strip()
+    return (cleaned or "Sheet")[:31]
+
+
+def build_excel_bytes(sheets: Dict[str, pd.DataFrame]) -> Optional[bytes]:
+    """Builds a downloadable .xlsx workbook from {sheet_name: dataframe}."""
+    buf = io.BytesIO()
+    try:
+        with pd.ExcelWriter(buf, engine="openpyxl") as writer:
+            for s_name, df in sheets.items():
+                safe_name = _excel_sheet_safe_name(s_name)
+                safe_df = df.copy()
+                for col in safe_df.columns:
+                    if pd.api.types.is_datetime64_any_dtype(safe_df[col]):
+                        safe_df[col] = safe_df[col].dt.strftime("%Y-%m-%d %H:%M:%S")
+                safe_df.to_excel(writer, sheet_name=safe_name, index=False)
+        return buf.getvalue()
+    except Exception:
+        return None
+
+
 # ---------------------------------------------------------------------------
 # Google Sheets export helper (service account via secrets or local file)
 # ---------------------------------------------------------------------------
@@ -238,7 +260,8 @@ def export_dataframe_to_google_sheet(
     if gspread is None or Credentials is None:
         return (
             False,
-            "Install `gspread` and `google-auth` (`pip install gspread google-auth`) to enable Google Sheets export.",
+            "Install `gspread` and `google-auth` (`pip install gspread google-auth`) to enable Google Sheets export, "
+            "or use the one-click Excel (`.xlsx`) download buttons right next to it.",
             None,
         )
 
@@ -246,8 +269,8 @@ def export_dataframe_to_google_sheet(
     if not sa_info:
         return (
             False,
-            "No Google service account credentials found. Add `[gcp_service_account]` to `.streamlit/secrets.toml` "
-            "or place a service account JSON at `gcp_service_account.json` (and share your target Drive folder with the service account email).",
+            "No Google service account credentials found for Google Sheets API. You can download `.xlsx` immediately with zero setup, "
+            "or add `[gcp_service_account]` to `.streamlit/secrets.toml` / `gcp_service_account.json` for Google Sheets.",
             None,
         )
 
@@ -374,6 +397,7 @@ class _MarecPDF(FPDF if FPDF is not None else object):
     def section_heading(self, title: str) -> None:
         if self.get_y() > 245:
             self.add_page()
+        self.set_x(self.l_margin)
         self.set_font("Helvetica", "B", 11)
         self.set_text_color(9, 35, 71)
         self.cell(0, 7, _latin1_safe(title), ln=True)
@@ -396,6 +420,7 @@ class _MarecPDF(FPDF if FPDF is not None else object):
         self.set_x(self.l_margin)
 
     def body_text(self, text: str) -> None:
+        self.set_x(self.l_margin)
         self.set_font("Helvetica", "", 9.2)
         self.set_text_color(30, 41, 59)
         self.multi_cell(0, 5.0, _latin1_safe(text))
@@ -405,6 +430,7 @@ class _MarecPDF(FPDF if FPDF is not None else object):
         self.set_font("Helvetica", "", 9.0)
         self.set_text_color(30, 41, 59)
         for item in items:
+            self.set_x(self.l_margin)
             self.multi_cell(0, 5.0, _latin1_safe(f"* {item}"))
         self.ln(1.5)
 
@@ -421,6 +447,7 @@ class _MarecPDF(FPDF if FPDF is not None else object):
         if self.get_y() > 240:
             self.add_page()
 
+        self.set_x(self.l_margin)
         self.set_font("Helvetica", "B", 8.0)
         self.set_fill_color(226, 232, 240)
         self.set_text_color(15, 23, 42)
@@ -431,8 +458,10 @@ class _MarecPDF(FPDF if FPDF is not None else object):
 
         self.set_font("Helvetica", "", 7.8)
         for _, r in df.iterrows():
+            self.set_x(self.l_margin)
             if self.get_y() > 255:
                 self.add_page()
+                self.set_x(self.l_margin)
             for w, c in zip(col_widths, df.columns):
                 max_chars = max(int(w / 1.9), 6)
                 val_str = str(r[c]).replace("\n", " ")
@@ -443,6 +472,7 @@ class _MarecPDF(FPDF if FPDF is not None else object):
         self.ln(2.5)
 
     def add_disclaimer_footer(self) -> None:
+        self.set_x(self.l_margin)
         self.ln(2)
         self.set_font("Helvetica", "I", 8.2)
         self.set_text_color(71, 85, 105)
@@ -599,7 +629,7 @@ HOW_TO_STEPS: List[str] = [
     "**Add your data.** Drag in an Excel, CSV or PDF export (payroll, timekeeping, schedules, HRIS). No file? Skip this: sample data is already loaded so you can try everything.",
     "**Pick a task.** Choose what you want to do: clean & mask data, check an AI tool, run a diagnostic, check AI safety, scope an engagement, or view developer code.",
     "**Review the result.** Sensitive and private fields are masked while numeric values stay intact (0% noise by default). Only open “optional” boxes if you want custom rules or optional noise.",
-    "**Export & download.** Export datasets directly to **Google Sheets**, and download all validation reports, diagnostics, checklists, and scope & proposal plans as **PDF**.",
+    "**Export & download.** Download datasets as **Excel (`.xlsx`)** (zero setup) or export to **Google Sheets**, and download all validation reports, diagnostics, checklists, and scope & proposal plans as **PDF**.",
     "**Public AI tip.** Use the Masked Data copy (sensitive/private data masked, numbers preserved) for public AI chat boxes, and keep unmasked real data local/restricted.",
 ]
 
@@ -1400,9 +1430,8 @@ def generate_dev_artifacts(
 
     python_code = f"""import pandas as pd
 
-# Exported from Google Sheets as CSV or read via gspread
-real_df = pd.read_csv("{table_name}_Cleaned_Real.csv")
-masked_df = pd.read_csv("{table_name}_Masked_Safe.csv")
+real_df = pd.read_excel("{table_name}_Workbook.xlsx", sheet_name="Cleaned_Real")
+masked_df = pd.read_excel("{table_name}_Workbook.xlsx", sheet_name="Masked_Safe")
 
 print("Cleaned Real shape:", real_df.shape)
 print("Masked Safe shape:", masked_df.shape)
@@ -1417,10 +1446,10 @@ if "{safe_cat}" in masked_df.columns and "{safe_num}" in masked_df.columns:
 """
 
     r_code = f"""library(dplyr)
-library(readr)
+library(readxl)
 
-real_df <- read_csv("{table_name}_Cleaned_Real.csv", show_col_types = FALSE)
-masked_df <- read_csv("{table_name}_Masked_Safe.csv", show_col_types = FALSE)
+real_df <- read_excel("{table_name}_Workbook.xlsx", sheet = "Cleaned_Real")
+masked_df <- read_excel("{table_name}_Workbook.xlsx", sheet = "Masked_Safe")
 
 if (all(c("{safe_cat}", "{safe_num}") %in% names(masked_df))) {{
   summary_tbl <- masked_df %>%
@@ -1674,8 +1703,8 @@ with st.sidebar:
     st.subheader("🔒 Privacy & Exports")
     st.markdown(f"**Numeric noise:** `{noise_pct}%` *(0% = numbers preserved)*")
     st.caption(
-        "Datasets export directly to Google Sheets, and all reports, checklists, and proposals download as PDF. "
-        "Sensitive & private fields/text are masked while numeric values stay preserved by default."
+        "Download datasets as Excel (.xlsx) with zero setup or export to Google Sheets; "
+        "all reports, checklists, and proposals download as PDF."
     )
 
     st.divider()
@@ -1715,7 +1744,7 @@ st.markdown(
 <strong>management consulting</strong> turns the answer into a plan. This studio also independently validates your AI and
 scheduling tools, for hospitality and shift-based employers in Las Vegas and remote.
 </p>
-<span class="chip">Google Sheets &amp; PDF exports</span>
+<span class="chip">Excel (.xlsx), Google Sheets &amp; PDF</span>
 <span class="chip">Sensitive data masked · numbers preserved</span>
 <span class="chip">Work directly with the founder</span>
 </div>
@@ -1807,12 +1836,12 @@ cat_cols = segment_candidates(cleaned_df, scorecard.pii_column_names)
 
 
 # ---------------------------------------------------------------------------
-# Tab 1: intake, masking & Google Sheets exports
+# Tab 1: intake, masking & Excel / Google Sheets exports
 # ---------------------------------------------------------------------------
 if view == VIEW_CLEAN:
     st.info(
-        "**What to do:** export either dataset directly to **Google Sheets** with one click. Keep Cleaned Real restricted for internal/local use, "
-        "and use **Masked Data (Numbers Preserved)** for public AI chat boxes—sensitive/private data is masked while numbers stay unchanged."
+        "**What to do:** download **Excel (`.xlsx`)** with zero setup or export directly to **Google Sheets**. "
+        "Keep Cleaned Real restricted for internal/local use, and use **Masked Data (Numbers Preserved)** for public AI chat boxes."
     )
     st.markdown(f"### 📋 Data Health Scorecard: `{selected_table}`")
     h1, h2, h3, h4 = st.columns(4)
@@ -1836,10 +1865,29 @@ if view == VIEW_CLEAN:
         else:
             st.write(f"- **Numeric Laplace noise:** `{noise_pct}%` across {len(numeric_cols)} numeric feature column(s)")
 
+    combined_xlsx = build_excel_bytes({"Cleaned_Real": cleaned_df, "Masked_Safe": sanitized_df})
+    if combined_xlsx is not None:
+        dl_button(
+            f"📊 Download Combined Excel Workbook (.xlsx — Cleaned_Real + Masked_Safe tabs)",
+            combined_xlsx,
+            f"{selected_table}_Workbook_{date.today().isoformat()}.xlsx",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            f"dl_xlsx_both_{sig}",
+        )
+
     st.markdown(f"### Comparative Review ({len(cleaned_df)} rows, {len(cleaned_df.columns)} cols — structure preserved)")
     comp_l, comp_r = st.columns(2)
     with comp_l:
         st.markdown("#### 🧹 Cleaned & Structured Real Data (keep restricted)")
+        real_xlsx = build_excel_bytes({"Cleaned_Real": cleaned_df})
+        if real_xlsx is not None:
+            dl_button(
+                f"📥 Download Cleaned Real (.xlsx)",
+                real_xlsx,
+                f"{selected_table}_Cleaned_Real.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                f"dl_xlsx_real_{sig}",
+            )
         if st.button("📊 Export Cleaned Real to Google Sheets", key=f"gs_real_btn_{sig}"):
             ok_r, msg_r, url_r = export_dataframe_to_google_sheet(
                 cleaned_df,
@@ -1858,6 +1906,15 @@ if view == VIEW_CLEAN:
     with comp_r:
         masked_hdr_note = "numbers preserved" if noise_pct == 0 else f"{noise_pct}% noise"
         st.markdown(f"#### 🔒 Masked Data — {masked_hdr_note} (safe for public AI chat)")
+        masked_xlsx = build_excel_bytes({"Masked_Safe": sanitized_df})
+        if masked_xlsx is not None:
+            dl_button(
+                f"📥 Download Masked Safe (.xlsx — {masked_hdr_note})",
+                masked_xlsx,
+                f"{selected_table}_Masked_Safe_{noise_pct}pctNoise.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                f"dl_xlsx_fake_{sig}",
+            )
         if st.button(f"📊 Export Masked Data to Google Sheets ({masked_hdr_note})", key=f"gs_fake_btn_{sig}"):
             ok_f, msg_f, url_f = export_dataframe_to_google_sheet(
                 sanitized_df,
@@ -1897,8 +1954,8 @@ if view == VIEW_CLEAN:
     with st.expander("🛡️ How MAREC protects HR, HIPAA & IP data before public AI review"):
         st.markdown(
             "1. **Mask sensitive & private fields while keeping numbers intact.** PII, HR/payroll fields, HIPAA/medical terms, IP terms, and inline patterns are masked (`MASK_XXXXXX` / `[TAG_MASKED]`) while preserving numbers (`0%` noise by default).\n"
-            "2. **Review safely in public AI chat boxes.** Share the masked Google Sheet or brief with public AI tools without exposing personal, HR, HIPAA, or proprietary identifiers.\n"
-            "3. **Keep unmasked real data restricted.** Share unmasked Google Sheets or run scripts only where authorized."
+            "2. **Review safely in public AI chat boxes.** Share the masked Excel sheet, Google Sheet, or brief with public AI tools without exposing personal, HR, HIPAA, or proprietary identifiers.\n"
+            "3. **Keep unmasked real data restricted.** Share unmasked files or run scripts only where authorized."
         )
         st.write(f"- **Detected sensitive / PII columns:** {', '.join(scorecard.pii_column_names) if scorecard.pii_column_names else 'None detected'}")
         st.write(f"- **Numeric noise:** {noise_pct}% ({'numbers unchanged' if noise_pct == 0 else 'noise applied'}).")
