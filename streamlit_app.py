@@ -575,6 +575,7 @@ VIEW_DIAG = "📊 30-day diagnostic"
 VIEW_SAFETY = "🛡️ AI safety checklist"
 VIEW_SCOPE = "📝 Scope of Engagement & Proposal"
 VIEW_DEV = "💻 Developer code"
+VIEW_CHECK = "☑️ 5-phase checklist"
 
 PII_PATTERNS: Dict[str, re.Pattern[str]] = {
     "email": re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$"),
@@ -1926,7 +1927,7 @@ raw_table_df = sources_map[selected_table]
 st.markdown("### Step 2 · What do you want to do?")
 view = st.radio(
     "Choose a task",
-    [VIEW_CLEAN, VIEW_VAL, VIEW_DIAG, VIEW_SAFETY, VIEW_SCOPE, VIEW_DEV],
+    [VIEW_CLEAN, VIEW_VAL, VIEW_DIAG, VIEW_SAFETY, VIEW_SCOPE, VIEW_CHECK, VIEW_DEV],
     horizontal=True,
     label_visibility="collapsed",
     key="task_view",
@@ -2468,6 +2469,100 @@ if view == VIEW_SCOPE:
         dl_button("🖼️ Download WBS image (.png)", wbs_png, f"MAREC_WBS_{slug}.png", "image/png", "dl_wbs_png")
     with d3:
         dl_button("🖼️ Download Gantt image (.png)", gantt_png, f"MAREC_Gantt_{slug}.png", "image/png", "dl_gantt_png")
+
+
+# ---------------------------------------------------------------------------
+# Internal 5-phase consultant checklist (not part of the client proposal)
+# ---------------------------------------------------------------------------
+PHASE_CHECKLIST: List[Dict[str, object]] = [
+    {
+        "items": ["Decision to be made, in one sentence", "Decision owner and approver named",
+                  "2-3 success measures with one definition each", "Hypotheses written so data can disprove them",
+                  "Out-of-scope items agreed"],
+        "tip": "Settle the decision before asking for data. If no one owns the decision, pause here.",
+        "prompt": "Turn this decision into a one-page charter: decision statement, 2-3 success measures with definitions, "
+                  "3 testable hypotheses, out-of-scope items and the questions I should ask the decision owner.",
+    },
+    {
+        "items": ["Data exports received", "Missing values, duplicates and date gaps checked",
+                  "Sensitive fields masked", "Baseline recorded for each success measure",
+                  "Segments chosen (department, shift, tenure)", "External factors noted (events, season, labor market, union rules)"],
+        "tip": "Use SWOT by default. Add PESTEL or Five Forces only if outside forces affect the decision.",
+        "prompt": "List the data checks and workforce segments I should use to set a baseline, then draft a short SWOT "
+                  "with the evidence I would need to support each point.",
+    },
+    {
+        "items": ["Measures trended against the baseline", "Segments compared", "Each hypothesis tested",
+                  "Sample sizes large enough to trust", "Root cause confirmed with an operator, not data alone"],
+        "tip": "Lead with trends and segment gaps. Use VRIN, BCG or Blue Ocean only for a strategy question.",
+        "prompt": "For each hypothesis, recommend a suitable statistical test, the minimum data it needs, "
+                  "other explanations to rule out and how to say the result in plain language.",
+    },
+    {
+        "items": ["At least 2 options plus 'do nothing'", "Cost, benefit and risk for each option",
+                  "Fairness check across groups", "Options ranked with RICE", "Owner and approval gate for the chosen option"],
+        "tip": "Show assumptions beside every dollar figure and give a low, expected and high case.",
+        "prompt": "Build a table comparing the options, including doing nothing, on cost, benefit, risk, fairness and RICE score. "
+                  "Mark every assumption and tell me which one changes the ranking most.",
+    },
+    {
+        "items": ["Scorecard or dashboard delivered", "Actions have owners and due dates",
+                  "Change and communication plan agreed", "Drift or accuracy re-check date set",
+                  "Results compared with the baseline", "Next engagement or review discussed"],
+        "tip": "Hand over one page leaders will actually read, and book the review date before you leave.",
+        "prompt": "Draft a 30-60-90 day action plan with owners, a change communication outline, "
+                  "a scorecard of no more than 6 measures and rules for when to revisit the decision.",
+    },
+]
+
+
+def build_phase_prompt(phase: Dict[str, str], extra: Dict[str, object], decision: str, open_items: List[str]) -> str:
+    lines = [
+        "Act as a hospitality management consultant and people analytics advisor.",
+        f"Phase {phase['phase_num']} of 5: {phase['title']}.",
+        f"Decision: {decision.strip() or '[describe the decision, with no client or employee names]'}",
+        f"Task: {extra['prompt']}",
+    ]
+    if open_items:
+        lines.append("Still open on my checklist: " + "; ".join(open_items) + ".")
+    lines.append("Do not invent data. Say what is missing, state your assumptions and keep it concise.")
+    return "\n".join(lines)
+
+
+if view == VIEW_CHECK:
+    st.info("**For you, not the client:** tick items as you go, then copy a prompt into your AI chat box. "
+            "Never paste client names or unmasked data.")
+    st.markdown("### 5-Phase Consultant Checklist")
+    # Ticks are kept in their own store so they survive switching between tasks.
+    done = st.session_state.setdefault("ck_done", {})
+    decision = st.text_input("Decision being worked on (no names)", value=st.session_state.get("ck_decision", ""),
+                             placeholder="e.g. Go live with automated banquet scheduling?")
+    st.session_state["ck_decision"] = decision
+    progress_slot = st.empty()
+    rows = []
+    tabs = st.tabs([f"{p['phase_num']}. {p['title']}" for p in ENGAGEMENT_PHASES])
+    for tab, phase, extra in zip(tabs, ENGAGEMENT_PHASES, PHASE_CHECKLIST):
+        with tab:
+            open_items = []
+            for i, item in enumerate(extra["items"]):  # type: ignore[arg-type]
+                key = f"ck_{phase['phase_num']}_{i}"
+                if key not in st.session_state:
+                    st.session_state[key] = done.get(key, False)
+                done[key] = st.checkbox(item, key=key)
+                if not done[key]:
+                    open_items.append(item)
+                rows.append({"Phase": f"{phase['phase_num']}. {phase['title']}", "Item": item,
+                             "Done": "Yes" if done[key] else "No"})
+            st.markdown(f"**Recommendation:** {extra['tip']}")
+            st.markdown("**AI chat prompt** (use the copy icon)")
+            st.code(build_phase_prompt(phase, extra, decision, open_items), language=None, wrap_lines=True)
+    completed = sum(r["Done"] == "Yes" for r in rows)
+    progress_slot.progress(completed / len(rows), text=f"{completed} of {len(rows)} items done")
+    checklist_xlsx = build_excel_bytes({"Phase_Checklist": pd.DataFrame(rows)})
+    if checklist_xlsx is not None:
+        dl_button("📊 Save checklist progress (.xlsx)", checklist_xlsx, "MAREC_5_Phase_Checklist.xlsx",
+                  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "dl_checklist")
+    st.caption("Ticks last only for this browser session. Save the file to keep a record. Check AI output before using it.")
 
 
 # ---------------------------------------------------------------------------
