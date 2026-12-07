@@ -11,3 +11,5 @@ env/
 .streamlit/secrets.toml
 
 gcp_service_account.json
+*.pyc
+*.zip
