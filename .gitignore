@@ -13,3 +13,5 @@ env/
 gcp_service_account.json
 *.pyc
 *.zip
+*.bak
+*.log
