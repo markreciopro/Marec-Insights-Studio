@@ -3131,3 +3131,20 @@ st.markdown(
     f'<a href="{SITE_URL}" style="color:#67E8F9;">marec.site</a></div>',
     unsafe_allow_html=True,
 )
+
+    if "_live_ladder_df" in locals() and _live_ladder_df is not None:
+        st.download_button(
+            "Download Printable Proposal (HTML / Print)",
+            data=build_printable_proposal_html(
+                client_org=locals().get("client_org", ""),
+                offer_name=locals().get("offer_name", ""),
+                decision_text=locals().get("decision_text", ""),
+                tools_list=locals().get("proposal_stack_sections", ["Power BI", "Python", "R Programming", "Tableau"]),
+                steps_list=locals().get("proposal_ladder_sections", ["Descriptive", "Diagnostic", "Predictive", "Prescriptive"]),
+                methods_list=locals().get("selected_methods", []),
+                ladder_df=_live_ladder_df,
+            ),
+            file_name="MAREC_Scope_and_Proposal_Printable.html",
+            mime="text/html",
+            key="dl_printable_proposal_html",
+        )
