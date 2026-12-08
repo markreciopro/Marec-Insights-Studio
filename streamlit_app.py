@@ -53,8 +53,12 @@ GUIDE_URL = "https://raw.githubusercontent.com/markreciopro/marec_insights/main/
 FOUNDER_NAME = "Mark Anthony Recio, MBA"
 FOUNDER_ROLE = "Founder & Principal Consultant"
 CONTACT_EMAIL = "mark.recio@marec.site"
-CONTACT_PHONE = "(702) 763-2573"
+CONTACT_PHONE = "(702) 695-8470"
+ALT_PHONE = "(702) 763-2573"
 TAGLINE = "Revenue up, labor down. This is the goal."
+
+CORE_STACK_TOOLS: List[str] = ["Power BI", "Python", "R Programming", "Tableau"]
+PROPOSAL_TOOLS: List[str] = ["Power BI", "Python", "R Programming", "Tableau", "Excel", "SQL"]
 
 
 @lru_cache(maxsize=1)
@@ -105,7 +109,7 @@ def logo_image(max_px: int = 256):
 
 
 st.set_page_config(
-    page_title="Marec Insights Studio — People Analytics, AI Validation & Decision Studio",
+    page_title="Marec Insights Studio — HR & People Analytics, AI Validation & Proposal Studio",
     page_icon=logo_image(64) or "🦜",
     layout="wide",
 )
@@ -143,12 +147,12 @@ st.markdown(
     border-radius: 999px; padding: 0.15rem 0.7rem; margin: 0 0.4rem 0.3rem 0; font-size: 0.8rem; font-weight: 600; }
 .phase-card { background-color: #0D1B38; border: 1px solid #1E3A6E; border-radius: 10px;
     padding: 0.85rem 1rem; margin-bottom: 0.65rem; }
+.phase-badge { display: inline-block; background: #164E63; color: #67E8F9; font-family: monospace;
+    font-weight: 700; border-radius: 6px; padding: 0.1rem 0.5rem; margin-right: 0.5rem; }
 .phase-title { color: #F8FAFC; font-weight: 700; font-size: 1.02rem; margin-bottom: 0.45rem; }
-.phase-badge { display: inline-block; background-color: #22D3EE; color: #061021; font-weight: 800;
-    border-radius: 999px; padding: 0.08rem 0.55rem; margin-right: 0.45rem; font-size: 0.85rem; }
 .track-line { border-left: 3px solid #22D3EE; padding-left: 0.65rem; margin: 0.25rem 0;
     color: #CBD5E1; font-size: 0.88rem; }
-.track-label { color: #F8FAFC; font-weight: 700; font-family: monospace; display: inline-block; min-width: 145px; }
+.track-label { color: #F8FAFC; font-weight: 700; font-family: monospace; display: inline-block; min-width: 165px; }
 .track-tools { color: #67E8F9; font-size: 0.84rem; margin-top: 0.35rem; font-weight: 600; }
 .offer-card { background-color: #0D1B38; border: 1px solid #1E3A6E; border-radius: 10px;
     padding: 0.8rem 1rem; margin-bottom: 0.6rem; }
@@ -309,7 +313,7 @@ class _MarecPDF(FPDF if FPDF is not None else object):
         self.cell(
             hdr_w,
             4.5,
-            _latin1_safe(f"Email: {CONTACT_EMAIL} | Phone: {CONTACT_PHONE} | Web: marec.site | linkedin.com/in/marecio"),
+            _latin1_safe(f"Email: {CONTACT_EMAIL} | Direct: {CONTACT_PHONE} | Web: marec.site | linkedin.com/in/marecio"),
             ln=1,
         )
         self.set_xy(self.l_margin, 42)
@@ -330,7 +334,7 @@ class _MarecPDF(FPDF if FPDF is not None else object):
 
     def kv_row(self, label: str, value: str) -> None:
         self.set_x(self.l_margin)
-        label_w = 48.0
+        label_w = 50.0
         avail_w = max(self._full_text_width() - label_w, 40.0)
         y_start = self.get_y()
         self.set_font("Helvetica", "B", 9.2)
@@ -412,53 +416,83 @@ class _MarecPDF(FPDF if FPDF is not None else object):
 
 
 # ---------------------------------------------------------------------------
-# Content mirrored from marec.site
+# 5 Engagement Phases × 4 Data Analytics Steps × Power BI / Python / R / Tableau
 # ---------------------------------------------------------------------------
 ENGAGEMENT_PHASES: List[Dict[str, str]] = [
     {
         "phase_num": "1",
-        "analytics": "Sets the question and how far up the analytics ladder to go",
+        "analytics": "Descriptive → Diagnostic framing (Sets the question & analytics ladder depth)",
         "title": "Frame the decision",
-        "hr_analytics": "Define each metric once.",
-        "people_analytics": "Write the questions as testable hypotheses.",
-        "consulting": "Agree the decision, owner and success measures.",
-        "tools": "Power BI & Tableau (metric definitions & KPI alignment) · Python (schema & hypothesis validation)",
+        "hr_analytics": "Define each metric once (Descriptive & Diagnostic KPI alignment: headcount, turnover, overtime, labor cost).",
+        "people_analytics": "Write questions as testable hypotheses across Descriptive, Diagnostic, Predictive & Prescriptive steps.",
+        "consulting": "Agree the decision, owner, out-of-scope boundaries and success measures.",
+        "tools": "Power BI (KPI definitions) · Tableau (metric specs) · Python (schema & rule checks) · R Programming (hypothesis design)",
+        "tool_playbooks": {
+            "Power BI": "Standardize metric definitions, DAX measure names, and KPI thresholds in the semantic model.",
+            "Python": "Validate source schemas, data types, and testable hypothesis parameters programmatically.",
+            "R Programming": "Specify statistical hypotheses, effect-size targets, and test plans before analysis.",
+            "Tableau": "Align dimension hierarchies, parameter controls, and executive KPI views.",
+        },
     },
     {
         "phase_num": "2",
-        "analytics": "Descriptive: what happened?",
+        "analytics": "Descriptive: what happened? (Baseline, reconciliation & environment)",
         "title": "Baseline and environment",
-        "hr_analytics": "Reconcile the data, set the baseline and build KPI views.",
-        "people_analytics": "Segment the workforce to see where patterns differ.",
+        "hr_analytics": "Reconcile HRIS, payroll & scheduling data, set the baseline and build Descriptive KPI views.",
+        "people_analytics": "Segment the workforce (department, shift, tenure cohort, role) to see where Descriptive patterns differ.",
         "consulting": "Run PESTEL, SWOT and Porter's Five Forces.",
-        "tools": "Python (ETL, data health & segment prep) · Tableau & Power BI (baseline & segment visuals)",
+        "tools": "Python (ETL & cleaning) · R Programming (Descriptive summaries & distributions) · Power BI (baseline KPIs) · Tableau (segment visuals)",
+        "tool_playbooks": {
+            "Power BI": "Build Descriptive baseline scorecards for headcount, turnover, overtime, absence, and labor cost.",
+            "Python": "Run automated ETL, deduplication, PII/HIPAA/IP masking, and unstructured text parsing.",
+            "R Programming": "Compute Descriptive summary tables, quantiles, normal/Z-score baselines, and variance checks.",
+            "Tableau": "Visualize workforce segments, seasonal trends, and SWOT/PESTEL/Five Forces context.",
+        },
     },
     {
         "phase_num": "3",
-        "analytics": "Diagnostic: why did it happen?",
+        "analytics": "Diagnostic: why did it happen? (Root causes, drivers & strategic positioning)",
         "title": "Diagnose",
-        "hr_analytics": "Benchmark and trend the core metrics.",
-        "people_analytics": "Find root causes with segmentation and hypothesis tests.",
+        "hr_analytics": "Benchmark and trend Diagnostic metrics across departments, shifts, and cohorts.",
+        "people_analytics": "Find Diagnostic root causes with segmentation, correlation/regression and hypothesis tests.",
         "consulting": "Apply VRIN, the BCG Matrix and Blue Ocean to the options.",
-        "tools": "R Programming (hypothesis testing & statistical inference) · Python (BCG/VRIN modeling) · Tableau & Power BI (trend & distribution comparisons)",
+        "tools": "R Programming (hypothesis & statistical tests) · Python (drivers & BCG/VRIN/Blue Ocean modeling) · Power BI (variance drill-downs) · Tableau (cohort & trend comparisons)",
+        "tool_playbooks": {
+            "Power BI": "Drill into Diagnostic variance bridges, department benchmarks, and overtime/cost drivers.",
+            "Python": "Run feature/driver analysis, anomaly detection, and BCG / VRIN / Blue Ocean quantitative scoring.",
+            "R Programming": "Execute Diagnostic hypothesis tests (t-test, ANOVA, chi-square, regression) and confidence intervals.",
+            "Tableau": "Compare cohort distributions, heatmaps, and strategic matrix positions interactively.",
+        },
     },
     {
         "phase_num": "4",
-        "analytics": "Predictive and prescriptive: what is likely, and what should we do?",
+        "analytics": "Predictive & Prescriptive: what is likely, and what should we do?",
         "title": "Decide",
-        "hr_analytics": "Put a cost and benefit on each option.",
-        "people_analytics": "Forecast where evidence supports it; model scenarios with fairness checks.",
-        "consulting": "Rank options with RICE and write the plan.",
-        "tools": "Python (RICE scoring, scenario & fairness modeling) · R Programming (risk & parity checks) · Power BI & Tableau (decision scenario views)",
+        "hr_analytics": "Put a Prescriptive cost and benefit on each option.",
+        "people_analytics": "Forecast Predictive demand/attrition where evidence supports it; model Prescriptive scenarios with fairness checks.",
+        "consulting": "Rank options with RICE and write the Prescriptive plan.",
+        "tools": "Python (Predictive forecasts, Monte Carlo & RICE) · R Programming (Predictive/Prescriptive risk & fairness tests) · Power BI (scenario scorecards) · Tableau (option trade-off views)",
+        "tool_playbooks": {
+            "Power BI": "Compare Prescriptive option costs, ROI/payback, and RICE trade-off scenarios for decision makers.",
+            "Python": "Build Predictive forecasts, Monte Carlo simulations (P10/P50/P90), and RICE ranking models.",
+            "R Programming": "Validate Predictive out-of-sample error, survival/risk curves, and Prescriptive fairness parity.",
+            "Tableau": "Present Prescriptive scenario trade-offs, risk bounds, and recommended action plans.",
+        },
     },
     {
         "phase_num": "5",
-        "analytics": "Prescriptive: act, then keep measuring",
+        "analytics": "Prescriptive: act, then keep measuring (Execution, governance & drift control)",
         "title": "Act and monitor",
-        "hr_analytics": "Deliver a scorecard and dashboard.",
-        "people_analytics": "Monitor accuracy and drift, with human approval.",
+        "hr_analytics": "Deliver a Prescriptive scorecard and live dashboard.",
+        "people_analytics": "Monitor Predictive/Prescriptive accuracy and drift, with human approval.",
         "consulting": "Support change management and review results.",
-        "tools": "Power BI & Tableau (executive scorecards & dashboards) · Python (automated drift checks) · R Programming (periodic statistical drift audits)",
+        "tools": "Power BI (live scorecards) · Tableau (executive tracking) · Python (automated drift & alert scripts) · R Programming (statistical drift & control audits)",
+        "tool_playbooks": {
+            "Power BI": "Publish executive scorecards and Prescriptive KPI tracking against the Phase 2 baseline.",
+            "Python": "Automate scheduled accuracy checks, data-drift alerts, and pipeline health logs.",
+            "R Programming": "Run periodic statistical drift audits, control-chart checks, and retraining triggers.",
+            "Tableau": "Track adoption, rollout milestones, and post-change performance reviews.",
+        },
     },
 ]
 
@@ -524,6 +558,7 @@ VENDOR_QUESTIONS: List[str] = [
 ]
 
 ORG_TYPES: List[str] = [
+    "Small & mid-sized business (SMB / Mid-Market)",
     "Multi-property operator or management company",
     "Hospitality, resort or event operator",
     "Event, banquet & convention operator",
@@ -536,14 +571,15 @@ ORG_TYPES: List[str] = [
 
 DATA_SOURCES: List[str] = [
     "HRIS", "Payroll", "Timekeeping", "Schedules / scheduling tool export",
+    "Turnover & exit / tenure logs", "Recruiting & onboarding logs",
     "Property management / revenue data", "Banquet event orders", "Other",
 ]
 
 HOW_TO_STEPS: List[str] = [
     "**Add your data.** Drag in an Excel, CSV or PDF export (payroll, timekeeping, schedules, HRIS). No file? Sample data is already loaded so you can try everything.",
-    "**Pick a task.** Choose what you want to do: clean & mask data, check an AI tool, run a diagnostic, check AI safety, build a scope of engagement & proposal, or view developer code.",
+    "**Filter or pick your stack & task.** Use the **Power BI · Python · R Programming · Tableau** tool section filter or pick any task: clean & mask data, check an AI tool, run a 5-phase + 4-step diagnostic, check AI safety, build a full Scope of Engagement & Proposal, or view developer code.",
     "**Review the result.** Sensitive and private fields are masked while numeric values stay intact (0% noise by default). Only open “optional” boxes if you want custom rules or optional noise.",
-    "**Export & download.** Download datasets as **Excel (`.xlsx`)**, and download all validation reports, diagnostics, checklists, and scope & proposal plans (including WBS & Gantt timeline) as **PDF**.",
+    "**Export & download.** Download datasets as **Excel (`.xlsx`)**, and download validation reports, 5-phase + 4-step diagnostics, checklists, and Scope of Engagement & Proposal plans (with WBS, Gantt chart, terms & signature block) as **PDF**.",
     "**Public AI tip.** Use the Masked Data copy (sensitive/private data masked, numbers preserved) for public AI chat boxes, and keep unmasked real data local/restricted.",
 ]
 
@@ -650,6 +686,7 @@ def _sample_workforce_labor() -> pd.DataFrame:
             "employee_id": ["E-101", "E-102", "E-103", "E-104", "E-105", "E-106"],
             "full_name": ["Elena Morales", "Marcus Vance", "Priya Nair", "Devon Brooks", "Hannah Kim", "Carlos Mendez"],
             "department": ["Banquets", "Housekeeping", "Front Desk", "Banquets", "Culinary", "Housekeeping"],
+            "tenure_days": [85, 240, 410, 62, 520, 130],
             "overtime_hours": [6.5, 11.0, 2.0, 8.5, 4.0, 9.5],
             "labor_cost": [159.25, 231.0, 45.5, 212.5, 106.0, 204.25],
         }
@@ -1045,36 +1082,35 @@ PHASE_CHECKLIST: Dict[str, List[Tuple[str, str, Tuple[int, ...]]]] = {
     ],
 }
 
-# Comprehensive People Analytics & HR Analytics catalog for proposal selection:
-# Tuple structure: (category, method_name, brief_description, recommended_offer_indices)
-ANALYTICS_METHOD_CATALOG: List[Tuple[str, str, str, Tuple[int, ...]]] = [
+# Tuple: (category, method_name, brief_description, analytics_steps, tools, recommended_offer_indices)
+ANALYTICS_METHOD_CATALOG: List[Tuple[str, str, str, Tuple[str, ...], Tuple[str, ...], Tuple[int, ...]]] = [
     # HR & Workforce KPIs
-    ("HR & Workforce KPIs", "Turnover & Retention Rate KPIs", "Voluntary/involuntary turnover, tenure cohorts, and regrettable attrition rates", (1, 2)),
-    ("HR & Workforce KPIs", "Overtime & Labor Cost % KPIs", "Overtime hours share, labor cost per occupied room/guest/shift, and premium pay tracking", (0, 1, 2)),
-    ("HR & Workforce KPIs", "Absenteeism, Call-Out & Fill-Rate KPIs", "Unscheduled absences, shift fill rates, open requisition time-to-fill, and span of control", (0, 1, 2)),
-    ("HR & Workforce KPIs", "Productivity & Revenue-per-Labor KPIs", "Hours per cover/room/unit, revenue per labor hour, and schedule adherence metrics", (1, 2)),
+    ("HR & Workforce KPIs", "Headcount, Span of Control & Staffing Ratio KPIs", "Active headcount by dept/shift/role, manager span of control, and temp/contingent staffing share", ("Descriptive",), ("Power BI", "Tableau"), (1, 2)),
+    ("HR & Workforce KPIs", "Turnover, Retention & Tenure Cohort KPIs", "Voluntary/involuntary/regrettable turnover, 30/60/90/180/365-day retention, and tenure cohorts", ("Descriptive", "Diagnostic"), ("Power BI", "Tableau", "R Programming"), (1, 2)),
+    ("HR & Workforce KPIs", "Overtime, Wage & Labor Cost % KPIs", "Overtime hours share, labor cost per shift/unit/hour, labor % of revenue, and premium pay tracking", ("Descriptive", "Prescriptive"), ("Power BI", "Tableau", "Python"), (0, 1, 2)),
+    ("HR & Workforce KPIs", "Absenteeism, Call-Out, Fill-Rate & Recruiting KPIs", "Unscheduled absences, call-outs, shift fill rates, schedule adherence, time-to-fill, and training completion", ("Descriptive", "Diagnostic"), ("Power BI", "Python", "Tableau"), (0, 1, 2)),
 
     # People Analytics & Statistical Methods
-    ("People Analytics & Statistics", "Normal Distribution, Z-Score & Bell-Curve Modeling", "Mean, standard deviation, empirical rule (68-95-99.7%), Z-scores, and outlier detection", (0, 1, 2)),
-    ("People Analytics & Statistics", "Monte Carlo Simulation & Risk Bounds", "Stochastic multi-trial simulation (P10/P50/P90) for demand, overtime, and budget risk", (1, 2)),
-    ("People Analytics & Statistics", "Hypothesis Testing, A/B & Significance Tests", "t-tests, ANOVA, chi-square, and confidence intervals to separate true drivers from noise", (1,)),
-    ("People Analytics & Statistics", "Regression, Driver & Root-Cause Analysis", "Linear/logistic regression, correlation drivers, and cohort/segment root-cause decomposition", (1, 2)),
-    ("People Analytics & Statistics", "Survival, Attrition & Drift Analysis", "Tenure survival curves, flight-risk indicators, and model/metric drift monitoring", (1, 2)),
-    ("People Analytics & Statistics", "Workforce Fairness & Parity Audits", "Adverse-impact ratios, cross-group error parity, and scheduling equity checks", (0, 1, 2)),
+    ("People Analytics & Statistics", "Normal Distribution, Z-Score & Bell-Curve Modeling", "Mean, standard deviation, empirical rule (68-95-99.7%), Z-scores, and outlier detection", ("Descriptive", "Diagnostic"), ("R Programming", "Python"), (0, 1, 2)),
+    ("People Analytics & Statistics", "Monte Carlo Simulation & Risk Bounds", "Stochastic multi-trial simulation (P10/P50/P90) for demand, overtime, and budget risk", ("Predictive", "Prescriptive"), ("Python", "R Programming"), (1, 2)),
+    ("People Analytics & Statistics", "Hypothesis Testing, A/B & Significance Tests", "t-tests, ANOVA, chi-square, and confidence intervals to separate true drivers from noise", ("Diagnostic",), ("R Programming", "Python"), (1,)),
+    ("People Analytics & Statistics", "Regression, Driver & Root-Cause Analysis", "Linear/logistic regression, correlation drivers, internal mobility/sentiment linkages, and root-cause decomposition", ("Diagnostic", "Predictive"), ("R Programming", "Python"), (1, 2)),
+    ("People Analytics & Statistics", "Survival, Attrition & Drift Analysis", "Tenure survival curves, flight-risk indicators, forecasting accuracy, and model/metric drift monitoring", ("Predictive", "Prescriptive"), ("R Programming", "Python"), (1, 2)),
+    ("People Analytics & Statistics", "Workforce Fairness & Parity Audits", "Adverse-impact ratios, cross-group error parity, and scheduling/pay/promotion equity checks", ("Diagnostic", "Prescriptive"), ("R Programming", "Python", "Power BI"), (0, 1, 2)),
 
     # Charts & Graphs
-    ("Charts & Graphs", "Trend Lines, Run Charts & Time-Series Forecasts", "Multi-period actual vs. forecast trajectories, seasonality, and rolling averages", (0, 1, 2)),
-    ("Charts & Graphs", "Normal Distribution Bell Curves & Histograms", "Probability density/histogram curves with mean, +/-1/2/3 sigma bands, and tail risk shading", (0, 1, 2)),
-    ("Charts & Graphs", "Monte Carlo Fan / Percentile Charts", "Simulated outcome distributions showing P10-P90 confidence bands and probability of overrun", (1, 2)),
-    ("Charts & Graphs", "Variance Bridges (Waterfall) & Pareto Charts", "Step-by-step variance bridges and 80/20 Pareto charts isolating top cost/error drivers", (0, 1, 2)),
-    ("Charts & Graphs", "Box/Violin Plots, Heatmaps & Funnel/Cohort Charts", "Spread comparisons across shifts/departments, intensity heatmaps, and hiring/retention cohorts", (1, 2)),
+    ("Charts & Graphs", "Trend Lines, Run Charts & Time-Series Forecasts", "Multi-period actual vs. forecast trajectories, seasonality, and rolling averages", ("Descriptive", "Predictive"), ("Power BI", "Tableau", "Python"), (0, 1, 2)),
+    ("Charts & Graphs", "Normal Distribution Bell Curves & Histograms", "Probability density/histogram curves with mean, +/-1/2/3 sigma bands, and tail risk shading", ("Descriptive", "Diagnostic"), ("R Programming", "Python"), (0, 1, 2)),
+    ("Charts & Graphs", "Monte Carlo Fan / Percentile Charts", "Simulated outcome distributions showing P10-P90 confidence bands and probability of overrun", ("Predictive", "Prescriptive"), ("Python", "R Programming", "Tableau"), (1, 2)),
+    ("Charts & Graphs", "Variance Bridges (Waterfall) & Pareto Charts", "Step-by-step variance bridges and 80/20 Pareto charts isolating top cost/error drivers", ("Diagnostic", "Prescriptive"), ("Power BI", "Tableau", "Python"), (0, 1, 2)),
+    ("Charts & Graphs", "Box/Violin Plots, Heatmaps & Funnel/Cohort Charts", "Spread comparisons across shifts/departments, intensity heatmaps, and hiring/retention cohorts", ("Diagnostic",), ("Tableau", "R Programming", "Power BI"), (1, 2)),
 
     # Matrices & Strategy Frameworks
-    ("Matrices & Strategy Frameworks", "BCG Growth-Share / Volume-Value Matrix", "Segment classification across volume/share and performance/margin (Stars, Cash Cows, Question Marks, Dogs)", (1, 2)),
-    ("Matrices & Strategy Frameworks", "RICE Prioritization Matrix", "Option scoring by Reach, Impact, Confidence, and Effort to sequence initiatives", (1,)),
-    ("Matrices & Strategy Frameworks", "2x2 Impact / Feasibility & Risk-Likelihood Matrix", "Prioritization grids for quick wins, strategic bets, and operational/compliance risks", (1, 2)),
-    ("Matrices & Strategy Frameworks", "VRIN Capability & Blue Ocean (ERRC) Matrix", "Competitive advantage assessment and Eliminate-Reduce-Raise-Create service redesign", (1,)),
-    ("Matrices & Strategy Frameworks", "SWOT, PESTEL & Porter's Five Forces Matrices", "Internal capability and external macro/market environment structured matrices", (1, 2)),
+    ("Matrices & Strategy Frameworks", "BCG Growth-Share / Volume-Value Matrix", "Segment classification across volume/share and performance/margin (Stars, Cash Cows, Question Marks, Dogs)", ("Diagnostic", "Prescriptive"), ("Tableau", "Power BI", "Python"), (1, 2)),
+    ("Matrices & Strategy Frameworks", "RICE Prioritization Matrix", "Option scoring by Reach, Impact, Confidence, and Effort to sequence initiatives", ("Prescriptive",), ("Power BI", "Python"), (1,)),
+    ("Matrices & Strategy Frameworks", "2x2 Impact / Feasibility & Risk-Likelihood Matrix", "Prioritization grids for quick wins, strategic bets, and operational/compliance risks", ("Prescriptive",), ("Tableau", "Power BI"), (1, 2)),
+    ("Matrices & Strategy Frameworks", "VRIN Capability & Blue Ocean (ERRC) Matrix", "Competitive advantage assessment and Eliminate-Reduce-Raise-Create service redesign", ("Diagnostic", "Prescriptive"), ("Tableau", "Python", "R Programming"), (1,)),
+    ("Matrices & Strategy Frameworks", "SWOT, PESTEL & Porter's Five Forces Matrices", "Internal capability and external macro/market environment structured matrices", ("Descriptive", "Diagnostic"), ("Tableau", "Power BI"), (1, 2)),
 ]
 
 LADDER_STEPS: Tuple[str, ...] = ("Descriptive", "Diagnostic", "Predictive", "Prescriptive")
@@ -1091,18 +1127,21 @@ ITEM_STEP: Dict[str, str] = {
                      "Rank options and write the action plan", "Give a go, fix or hold verdict"], "Prescriptive"),
 }
 
-
-def steps_for(items: List[str]) -> List[str]:
-    """Analytics ladder steps actually covered by the ticked items, in ladder order."""
-    found = {ITEM_STEP.get(item) for item in items}
-    return [step for step in LADDER_STEPS if step in found]
-
-
-PROPOSAL_TOOLS: List[str] = ["Power BI", "Tableau", "Excel", "Python", "R", "SQL"]
 METHODS_NOTE = (
-    "MAREC Insights selects methods and tools based on the client's question and data. "
+    "MAREC Insights selects methods and tools (Power BI, Python, R Programming, Tableau) based on the client's question and data. "
     "Methods not listed in this proposal are not separate deliverables."
 )
+
+
+def steps_for(items: List[str], extra_methods: Optional[List[str]] = None) -> List[str]:
+    """Analytics ladder steps actually covered by ticked items and selected methods, in ladder order."""
+    found = {ITEM_STEP.get(item) for item in items}
+    if extra_methods:
+        method_step_map = {m_name: m_steps for _, m_name, _, m_steps, _, _ in ANALYTICS_METHOD_CATALOG}
+        for m in extra_methods:
+            for stp in method_step_map.get(m, ()):
+                found.add(stp)
+    return [step for step in LADDER_STEPS if step in found]
 
 
 def parse_added_items(text: str) -> Tuple[Dict[str, List[str]], List[str]]:
@@ -1129,18 +1168,21 @@ def build_ai_prompt(
     data_choice: List[str],
     selected: Dict[str, List[str]],
     selected_methods: Optional[List[str]] = None,
+    active_tools: Optional[List[str]] = None,
 ) -> str:
     current = "\n".join(
         f"Phase {p['phase_num']} ({p['title']}): {'; '.join(selected[p['phase_num']]) or 'nothing yet'}"
         for p in ENGAGEMENT_PHASES
     )
     methods_line = ", ".join(selected_methods) if selected_methods else "none selected yet"
+    stack_line = ", ".join(active_tools) if active_tools else "Power BI, Python, R Programming, Tableau"
     return (
-        "You are helping a hospitality workforce consultant scope a client proposal.\n"
+        "You are helping a management and people analytics consultant scope a client proposal.\n"
         f"Offer: {offer['name']}\nClient type: {org_type}\n"
         f"Decision supported: {decision or 'not yet defined'}\nTool in scope: {tool or 'none'}\n"
+        f"Stack & analytics sections: {stack_line}\n"
         f"Data available: {', '.join(data_choice) or 'not yet confirmed'}\n"
-        f"Selected analytics methods/KPIs/charts/matrices: {methods_line}\n\n"
+        f"Selected HR & people analytics methods/KPIs/charts/matrices: {methods_line}\n\n"
         f"Current scope:\n{current}\n\n"
         "Suggest up to one more work item per phase, only where it clearly helps this decision and fits the offer. "
         "Use plain words, under 12 words each. Reply with lines only, in the form '2: item'."
@@ -1164,11 +1206,11 @@ def build_marec_wbs_and_schedule(
     methods_txt = ", ".join(selected_methods[:4]) if selected_methods else "selected analytics methods"
 
     plan = [
-        ("Consulting + People Analytics", 0.15, f"Agreed scope for: {decision_text or offer['name']}"),
-        ("HR Analytics + Consulting", 0.25, f"Current-state summary from {data_txt}"),
-        ("People Analytics", 0.25, f"Findings & models ({methods_txt}) for {tool_txt}"),
-        ("Management Consulting", 0.20, "Recommendations, matrices & decision plan"),
-        ("Founder + Named Reviewer", 0.15, str(offer["deliverable"])),
+        ("Power BI + Python + R + Tableau", 0.15, f"Agreed scope for: {decision_text or offer['name']}"),
+        ("Python + R + Power BI + Tableau", 0.25, f"Descriptive baseline from {data_txt}"),
+        ("R + Python + Power BI + Tableau", 0.25, f"Diagnostic findings & models ({methods_txt}) for {tool_txt}"),
+        ("Python + R + Power BI + Tableau", 0.20, "Predictive/Prescriptive scenarios, matrices & decision plan"),
+        ("Power BI + Tableau + Python + R", 0.15, str(offer["deliverable"])),
     ]
 
     wbs_rows, gantt_rows = [], []
@@ -1182,7 +1224,7 @@ def build_marec_wbs_and_schedule(
         wbs_rows.append({
             "WBS": wbs_id,
             "Phase": package,
-            "Analytics step": " + ".join(steps_for((selected or {}).get(phase["phase_num"], []))) or "-",
+            "Analytics step": " + ".join(steps_for((selected or {}).get(phase["phase_num"], []), selected_methods)) or "-",
             "Included work": "\n".join((selected or {}).get(phase["phase_num"], [])),
             "Window": f"W{first_wk}" if first_wk == last_wk else f"W{first_wk}-W{last_wk}",
             "Deliverable": deliverable,
@@ -1269,7 +1311,7 @@ def build_wbs_png(offer_name: str, wbs_df: pd.DataFrame) -> bytes:
         number = row["WBS"].split(".")[0]
         line([cx, cx], [height - 12, height - 16])
         box(cx, height - 21, 18.6, 10, f"PHASE {number}\n{textwrap.fill(row['Phase'], 17)}", "#0E5A8A", size=9, bold=True)
-        step = row["Analytics step"] if row["Analytics step"] != "-" else ("Sets the question" if number == "1" else "")
+        step = row["Analytics step"] if row["Analytics step"] != "-" else ("Descriptive + Diagnostic" if number == "1" else "")
         ax.text(cx + 0.7, height - 28.8, step.replace(" + ", " +\n"), ha="center", va="center", fontsize=7.6,
                 fontweight="bold", color="#0891B2", linespacing=1.2, bbox=dict(facecolor="white", edgecolor="none", pad=1))
         y = height - 31 - gap
@@ -1332,6 +1374,7 @@ def generate_proposal_pdf_bytes(
     signature_png: Optional[bytes],
     tools: Optional[List[str]] = None,
     selected_methods: Optional[List[str]] = None,
+    exclusions_note: str = "",
 ) -> Optional[bytes]:
     if FPDF is None:
         return None
@@ -1339,7 +1382,7 @@ def generate_proposal_pdf_bytes(
     org = client.get("org") or "Prospective Client"
 
     pdf = _MarecPDF(
-        doc_kicker="MAREC INSIGHTS | PROPOSAL & SCOPE OF ENGAGEMENT" + ("" if signed else " | DRAFT, UNSIGNED"),
+        doc_kicker="MAREC INSIGHTS | SCOPE OF ENGAGEMENT & PROPOSAL" + ("" if signed else " | DRAFT, UNSIGNED"),
         doc_title=str(offer["name"]),
     )
 
@@ -1365,7 +1408,7 @@ def generate_proposal_pdf_bytes(
     pdf.kv_row("Proposal valid until", f"{valid_until:%B %d, %Y}")
     pdf.ln(2)
 
-    heading("1. Objective")
+    heading("1. Objective & Scope of Engagement")
     pdf.body_text(str(offer["desc"]))
     pdf.kv_row("Decision supported", decision_text or "To be confirmed at kickoff")
     pdf.kv_row("Tool / system", tool_text or "Not applicable")
@@ -1374,15 +1417,15 @@ def generate_proposal_pdf_bytes(
         pdf.kv_row("Selected methods & outputs", ", ".join(selected_methods))
     pdf.ln(2)
 
-    heading("2. Our 5-Phase Approach", need=75)
-    pdf.body_text("Each phase draws on the analytics ladder. Only the steps shown as covered are part of this engagement.")
+    heading("2. 5-Phase Approach & 4 Analytics Steps (Power BI, Python, R & Tableau)", need=75)
+    pdf.body_text("Combines the 5 engagement phases with Descriptive, Diagnostic, Predictive, and Prescriptive analytics across Power BI, Python, R Programming, and Tableau.")
     rows = wbs_df.to_dict("records")
     table([["Phase", "Analytics step", "Included work"]] + [
-        [f"{r['WBS'].split('.')[0]}. {r['Phase']}", "Sets the question" if r["WBS"] == "1.0" and r["Analytics step"] == "-" else r["Analytics step"],
+        [f"{r['WBS'].split('.')[0]}. {r['Phase']}", "Descriptive + Diagnostic" if r["WBS"] == "1.0" and r["Analytics step"] == "-" else r["Analytics step"],
          "\n".join(f"- {x}" for x in r["Included work"].split("\n") if x) or "To be defined"]
         for r in rows
     ], (36, 28, 100))
-    covered = steps_for([x for r in rows for x in r["Included work"].split("\n")])
+    covered = steps_for([x for r in rows for x in r["Included work"].split("\n")], selected_methods)
     pdf.kv_row("Analytics steps covered", ", ".join(covered) or "To be defined")
     if selected_methods:
         pdf.kv_row("KPIs, methods, charts & matrices", ", ".join(selected_methods))
@@ -1413,6 +1456,8 @@ def generate_proposal_pdf_bytes(
     exclusions = "Not included: legal advice, software licenses, system implementation or staffing placement."
     if "Quarterly" not in str(offer["name"]):
         exclusions += " Monitoring after the final readout is scoped separately."
+    if exclusions_note.strip():
+        exclusions += f" Additional notes: {exclusions_note.strip()}"
     pdf.bullet_list([
         "Name one decision owner and one data contact.",
         "Provide the data exports and access within 3 business days of the start date; later delivery moves the schedule.",
@@ -1695,7 +1740,7 @@ def generate_safety_checklist_pdf_bytes(
 
 
 # ---------------------------------------------------------------------------
-# Developer artifacts and 5-phase diagnostic pack + PDF report
+# Developer artifacts and 5-phase + 4-analytics-step diagnostic pack + PDF
 # ---------------------------------------------------------------------------
 def generate_dev_artifacts(
     table_name: str,
@@ -1712,11 +1757,12 @@ def generate_dev_artifacts(
 
     schema_brief = (
         f"Dataset table: `{safe_table}` | Noise level: {noise_pct:.0f}% | Key columns: {cols_preview}. "
-        f"Evaluates `{safe_num}` across `{safe_cat}` across HR Analytics, People Analytics, "
-        f"and Management Consulting (PESTEL, SWOT, Porter's Five Forces, VRIN, BCG, Blue Ocean, RICE)."
+        f"Evaluates `{safe_num}` across `{safe_cat}` across 5 Engagement Phases × 4 Analytics Steps "
+        f"(Descriptive, Diagnostic, Predictive, Prescriptive) using Power BI, Python, R Programming, and Tableau."
     )
 
-    python_code = f"""import pandas as pd
+    python_code = f"""import numpy as np
+import pandas as pd
 
 real_df = pd.read_excel("{table_name}_Workbook.xlsx", sheet_name="Cleaned_Real")
 masked_df = pd.read_excel("{table_name}_Workbook.xlsx", sheet_name="Masked_Safe")
@@ -1725,12 +1771,21 @@ print("Cleaned Real shape:", real_df.shape)
 print("Masked Safe shape:", masked_df.shape)
 
 if "{safe_cat}" in masked_df.columns and "{safe_num}" in masked_df.columns:
+    # Descriptive & Diagnostic summary
     summary = (
         masked_df.groupby("{safe_cat}", dropna=False)["{safe_num}"]
-        .agg(count="count", mean="mean", median="median", total="sum")
+        .agg(count="count", mean="mean", std="std", median="median", total="sum")
         .round(2)
     )
     print(summary)
+
+    # Predictive / Prescriptive Monte Carlo simulation (P10 / P50 / P90)
+    vals = pd.to_numeric(masked_df["{safe_num}"], errors="coerce").dropna().to_numpy(dtype=float)
+    if len(vals) > 0:
+        rng = np.random.default_rng(42)
+        draws = rng.choice(vals, size=(2000, max(len(vals), 10)), replace=True).mean(axis=1)
+        p10, p50, p90 = np.percentile(draws, [10, 50, 90]).round(2)
+        print(f"Monte Carlo mean P10/P50/P90: {{p10}} / {{p50}} / {{p90}}")
 """
 
     r_code = f"""library(dplyr)
@@ -1740,18 +1795,24 @@ real_df <- read_excel("{table_name}_Workbook.xlsx", sheet = "Cleaned_Real")
 masked_df <- read_excel("{table_name}_Workbook.xlsx", sheet = "Masked_Safe")
 
 if (all(c("{safe_cat}", "{safe_num}") %in% names(masked_df))) {{
+  # Descriptive & Normal / Z-score check
   summary_tbl <- masked_df %>%
+    mutate(num_val = as.numeric(.data[["{safe_num}"]])) %>%
     group_by(.data[["{safe_cat}"]]) %>%
     summarise(
       n = n(),
-      mean_val = round(mean(.data[["{safe_num}"]], na.rm = TRUE), 2),
-      sd_val = round(sd(.data[["{safe_num}"]], na.rm = TRUE), 2),
-      total_val = round(sum(.data[["{safe_num}"]], na.rm = TRUE), 2),
+      mean_val = round(mean(num_val, na.rm = TRUE), 2),
+      sd_val = round(sd(num_val, na.rm = TRUE), 2),
+      total_val = round(sum(num_val, na.rm = TRUE), 2),
       .groups = "drop"
     ) %>%
     arrange(desc(total_val))
 
   print(summary_tbl)
+
+  # Diagnostic ANOVA across segments
+  fit <- aov(as.numeric(masked_df[["{safe_num}"]]) ~ as.factor(masked_df[["{safe_cat}"]]))
+  print(summary(fit))
 }}
 """
 
@@ -1779,12 +1840,21 @@ DIVIDE(
 )
 """
 
+    tableau_spec = f"""# MAREC Insights Tableau Specification for '{safe_table}'
+# Columns & Shelves:
+#   Columns : {safe_cat}
+#   Rows    : AVG({safe_num}), SUM({safe_num})
+#   Color   : {safe_cat} (Segment / BCG / RICE Tier)
+#   Tooltip : Include sample count, mean, and variance vs. Phase 2 baseline
+"""
+
     return {
         "Schema Brief": schema_brief,
         "Python": python_code,
-        "R": r_code,
-        "PostgreSQL DDL": pg_ddl,
+        "R Programming": r_code,
         "Power BI": power_bi_dax,
+        "Tableau": tableau_spec,
+        "PostgreSQL DDL": pg_ddl,
     }
 
 
@@ -1863,42 +1933,42 @@ def build_five_phase_execution_pack(
 
     phase_1_df = pd.DataFrame(
         [
-            {"Track": "HR Analytics (What)", "Standard": "Define each metric once", "DS & BI Tools": "Power BI & Tableau", "Applied to Active Source": f"Primary KPI = `{metric}` (Mean={overall_mean}, Total={overall_sum}) across {len(df)} records."},
-            {"Track": "People Analytics (Why)", "Standard": "Write questions as testable hypotheses", "DS & BI Tools": "Python & R Programming", "Applied to Active Source": hypothesis_text},
-            {"Track": "Management Consulting (Decision)", "Standard": "Agree decision, owner & success measures", "DS & BI Tools": "Power BI & Tableau", "Applied to Active Source": f"Owner: {decision_owner} | Target: Improve `{metric}` across `{segment}` with privacy-safe governance."},
+            {"Track": "HR Analytics (What)", "Analytics Step": "Descriptive + Diagnostic", "Tools": "Power BI · Python · R · Tableau", "Applied to Active Source": f"Primary KPI = `{metric}` (Mean={overall_mean}, Total={overall_sum}) across {len(df)} records."},
+            {"Track": "People Analytics (Why)", "Analytics Step": "Diagnostic + Predictive", "Tools": "Python · R Programming · Power BI", "Applied to Active Source": hypothesis_text},
+            {"Track": "Management Consulting (Decision)", "Analytics Step": "Prescriptive Alignment", "Tools": "Power BI · Tableau · Python · R", "Applied to Active Source": f"Owner: {decision_owner} | Target: Improve `{metric}` across `{segment}` with privacy-safe governance."},
         ]
     )
 
     phase_2_df = pd.DataFrame(
         [
-            {"Framework": "PESTEL", "DS & BI Tools": "Python + Power BI / Tableau", "Focus": "Political, Economic, Social, Tech, Environmental, Legal", "Diagnostic Note": f"[{dataset_label}] Govern PII/HIPAA/IP ({noise_pct:.0f}% optional noise), labor/operating cost pressure, and repeatable ETL automation."},
-            {"Framework": "SWOT", "DS & BI Tools": "Python + Tableau", "Focus": "Strengths, Weaknesses, Opportunities, Threats", "Diagnostic Note": f"[{dataset_label}] Strength: clean multi-tab audit; Weakness: manual handoffs; Opportunity: cross-segment balancing; Threat: unmasked leaks."},
-            {"Framework": "Porter's Five Forces", "DS & BI Tools": "Power BI + R Programming", "Focus": "Competitive & Operational Leverage", "Diagnostic Note": f"[{dataset_label}] Strengthen bargaining leverage and switching resilience through standardized BI/SQL & workforce intelligence."},
+            {"Framework": "PESTEL", "Analytics Step": "Descriptive", "Tools": "Python · R · Power BI · Tableau", "Diagnostic Note": f"[{dataset_label}] Govern PII/HIPAA/IP ({noise_pct:.0f}% optional noise), labor/operating cost pressure, and repeatable ETL automation."},
+            {"Framework": "SWOT", "Analytics Step": "Descriptive", "Tools": "Python · Tableau · Power BI · R", "Diagnostic Note": f"[{dataset_label}] Strength: clean multi-tab audit; Weakness: manual handoffs; Opportunity: cross-segment balancing; Threat: unmasked leaks."},
+            {"Framework": "Porter's Five Forces", "Analytics Step": "Descriptive", "Tools": "Power BI · Tableau · R · Python", "Diagnostic Note": f"[{dataset_label}] Strengthen bargaining leverage and switching resilience through BI/Tableau/Python/R workforce intelligence."},
         ]
     )
 
     phase_3_df = pd.DataFrame(
         [
-            {"Lens": "HR Analytics — Benchmark & Trend", "DS & BI Tools": "Power BI & Tableau", "Finding": f"`{top_seg}` leads `{metric}` at {top_mean} vs `{low_seg}` at {low_mean} ({spread_ratio}x spread)."},
-            {"Lens": "People Analytics — Separate Causes from Noise", "DS & BI Tools": "R Programming & Python", "Finding": f"Compare `{dataset_label}` ({noise_pct:.0f}% noise) against Cleaned Real baseline before attributing variance."},
-            {"Lens": "Consulting — VRIN & Blue Ocean (ERRC)", "DS & BI Tools": "Python & Tableau", "Finding": "Eliminate manual spreadsheet patching; Reduce unbudgeted spikes; Raise cross-trained coverage; Create repeatable decision pipelines."},
+            {"Lens": "HR Analytics — Benchmark & Trend", "Analytics Step": "Diagnostic", "Tools": "Power BI · Tableau · R · Python", "Finding": f"`{top_seg}` leads `{metric}` at {top_mean} vs `{low_seg}` at {low_mean} ({spread_ratio}x spread)."},
+            {"Lens": "People Analytics — Separate Causes from Noise", "Analytics Step": "Diagnostic", "Tools": "R Programming · Python · Power BI", "Finding": f"Compare `{dataset_label}` ({noise_pct:.0f}% noise) against Cleaned Real baseline before attributing variance."},
+            {"Lens": "Consulting — VRIN & Blue Ocean (ERRC)", "Analytics Step": "Diagnostic → Prescriptive", "Tools": "Python · R · Tableau · Power BI", "Finding": "Eliminate manual spreadsheet patching; Reduce unbudgeted spikes; Raise cross-trained coverage; Create repeatable decision pipelines."},
         ]
     )
 
     phase_4_df = pd.DataFrame(
         [
-            {"Lens": "HR Analytics — Cost & Benefit", "DS & BI Tools": "Python & Power BI", "Action": f"Quantify unit cost vs revenue/output impact on `{metric}` before scaling changes."},
-            {"Lens": "Predictive: Forecast", "DS & BI Tools": "Python & R Programming", "Action": "Forecast demand, attrition or absence only where history supports it, and test on data the model has not seen."},
-            {"Lens": "People Analytics — Scenario, Risk & Fairness", "DS & BI Tools": "R Programming & Python", "Action": "Check group parity across segments so schedule or policy shifts do not create unfair burden."},
-            {"Lens": "Consulting — RICE Ranking & Plan", "DS & BI Tools": "Python & Tableau", "Action": f"Calculated RICE Score = {rice_score} (Reach={reach}, Impact={impact}, Confidence={confidence_pct}%, Effort={effort_weeks} wks)."},
+            {"Lens": "HR Analytics — Cost & Benefit", "Analytics Step": "Prescriptive", "Tools": "Power BI · Python · R · Tableau", "Action": f"Quantify unit cost vs revenue/output impact on `{metric}` before scaling changes."},
+            {"Lens": "Predictive: Forecast & Monte Carlo", "Analytics Step": "Predictive", "Tools": "Python · R Programming · Tableau", "Action": "Forecast demand, attrition or absence where history supports it, and test on unseen data."},
+            {"Lens": "People Analytics — Scenario, Risk & Fairness", "Analytics Step": "Predictive + Prescriptive", "Tools": "R Programming · Python · Power BI", "Action": "Check group parity across segments so schedule or policy shifts do not create unfair burden."},
+            {"Lens": "Consulting — RICE Ranking & Plan", "Analytics Step": "Prescriptive", "Tools": "Power BI · Tableau · Python · R", "Action": f"Calculated RICE Score = {rice_score} (Reach={reach}, Impact={impact}, Confidence={confidence_pct}%, Effort={effort_weeks} wks)."},
         ]
     )
 
     phase_5_df = pd.DataFrame(
         [
-            {"Lens": "HR Analytics — Scorecard & Dashboard", "DS & BI Tools": "Power BI & Tableau", "Deliverable": f"Publish Power BI DAX, Tableau views & PostgreSQL tables for `{table_name}`."},
-            {"Lens": "People Analytics — Accuracy, Drift & Human Approval", "DS & BI Tools": "Python & R Programming", "Deliverable": "Keep human-in-the-loop sign-off on all model outputs and monitor metric drift."},
-            {"Lens": "Consulting — Change Management & Review", "DS & BI Tools": "Power BI & Tableau", "Deliverable": "30-day diagnostic checkpoint reviewing KPI movement against Phase 1 baseline."},
+            {"Lens": "HR Analytics — Scorecard & Dashboard", "Analytics Step": "Prescriptive", "Tools": "Power BI · Tableau", "Deliverable": f"Publish Power BI DAX, Tableau views & PostgreSQL tables for `{table_name}`."},
+            {"Lens": "People Analytics — Accuracy, Drift & Human Approval", "Analytics Step": "Prescriptive + Diagnostic", "Tools": "Python · R Programming · Power BI", "Deliverable": "Keep human-in-the-loop sign-off on all model outputs and monitor metric drift."},
+            {"Lens": "Consulting — Change Management & Review", "Analytics Step": "Prescriptive", "Tools": "Power BI · Tableau · Python · R", "Deliverable": "30-day diagnostic checkpoint reviewing KPI movement against Phase 1 baseline."},
         ]
     )
 
@@ -1910,7 +1980,7 @@ def build_five_phase_execution_pack(
                 "HR Analytics": p["hr_analytics"],
                 "People Analytics": p["people_analytics"],
                 "Consulting": p["consulting"],
-                "Recommended DS & BI Tools": p["tools"],
+                "Power BI · Python · R · Tableau": p["tools"],
             }
             for p in ENGAGEMENT_PHASES
         ]
@@ -1921,7 +1991,7 @@ def build_five_phase_execution_pack(
     pdf_bytes: Optional[bytes] = None
     if FPDF is not None:
         pdf = _MarecPDF(
-            doc_kicker="MAREC INSIGHTS | 5-PHASE PEOPLE ANALYTICS & STRATEGY DIAGNOSTIC",
+            doc_kicker="MAREC INSIGHTS | 5-PHASE + 4-STEP ANALYTICS DIAGNOSTIC",
             doc_title=f"Diagnostic Report: {table_name}",
         )
         pdf.add_branded_cover_header()
@@ -1934,7 +2004,7 @@ def build_five_phase_execution_pack(
         pdf.kv_row("RICE Priority Score", str(rice_score))
         pdf.ln(1.5)
 
-        pdf.section_heading("5-Phase Engagement Blueprint & DS/BI Tooling")
+        pdf.section_heading("5-Phase + 4-Step Blueprint (Power BI, Python, R Programming & Tableau)")
         pdf.render_table(blueprint_df, col_widths=[28, 36, 30, 32, 32, 40])
 
         pdf.section_heading("Phase 1: Frame the Decision")
@@ -1981,6 +2051,19 @@ def build_five_phase_execution_pack(
 # ---------------------------------------------------------------------------
 with st.sidebar:
     st.header("🦜 Marec Insights Studio")
+    st.subheader("🛠️ Tool & Analytics Sections")
+    selected_stack_sections = st.multiselect(
+        "Highlight / filter by platform:",
+        options=CORE_STACK_TOOLS,
+        default=CORE_STACK_TOOLS,
+        key="sidebar_stack_filter",
+    )
+    selected_ladder_sections = st.multiselect(
+        "Highlight / filter by analytics step:",
+        options=list(LADDER_STEPS),
+        default=list(LADDER_STEPS),
+        key="sidebar_ladder_filter",
+    )
     with st.expander("⚙️ Advanced settings (optional)", expanded=False):
         noise_pct = st.slider("Optional numeric noise on masked copy (%)", min_value=0, max_value=50, value=0, step=1)
         sql_prefix = st.text_input("SQL table prefix", value="safe_table_")
@@ -2012,7 +2095,7 @@ with st.sidebar:
             unsafe_allow_html=True,
         )
     st.markdown(f"[🌐 marec.site]({SITE_URL}) · [💼 LinkedIn]({LINKEDIN_URL}) · [📄 Dataset & guide (PDF)]({GUIDE_URL})")
-    st.caption(f"{CONTACT_EMAIL} · {CONTACT_PHONE}")
+    st.caption(f"{CONTACT_EMAIL} · Direct: {CONTACT_PHONE} · Alt: {ALT_PHONE}")
 
 
 # ---------------------------------------------------------------------------
@@ -2026,16 +2109,16 @@ st.markdown(
 <div class="marec-hero">
 {_logo_html}
 <div>
-<div class="marec-kicker">OPERATOR-BUILT · PEOPLE ANALYTICS · DATA SCIENCE · STRATEGY · {TAGLINE.upper()}</div>
+<div class="marec-kicker">POWER BI · PYTHON · R PROGRAMMING · TABLEAU · 5 PHASES × 4 ANALYTICS STEPS · {TAGLINE.upper()}</div>
 <div class="marec-title">Marec Insights Studio</div>
 <p class="marec-sub">
-<strong>People analytics</strong> explains what drives outcomes, <strong>data science</strong> forecasts and tests, and
-<strong>management consulting</strong> turns the answer into a plan, from descriptive to prescriptive analytics across five phases. Independently validates AI and scheduling tools,
-builds structured WBS + Gantt schedules, and exports clean datasets and executive PDFs.
+<strong>People analytics</strong> explains what drives outcomes, <strong>HR &amp; data analytics</strong> measures and forecasts across
+<strong>Descriptive, Diagnostic, Predictive, and Prescriptive</strong> steps, and <strong>management consulting</strong> turns the answer into a plan across
+five phases using <strong>Power BI, Python, R Programming, and Tableau</strong>.
 </p>
-<span class="chip">Excel (.xlsx) &amp; signed PDF proposals</span>
-<span class="chip">WBS + Gantt Timeline (Plotly)</span>
-<span class="chip">Sensitive data masked · numbers preserved</span>
+<span class="chip">Power BI · Python · R Programming · Tableau</span>
+<span class="chip">5 Phases × 4 Analytics Steps</span>
+<span class="chip">Scope of Engagement &amp; signed PDF proposals</span>
 </div>
 </div>
 """
@@ -2350,12 +2433,12 @@ if view == VIEW_VAL:
 
 
 # ---------------------------------------------------------------------------
-# Tab 3: Offer 2 diagnostic (PDF report)
+# Tab 3: Offer 2 diagnostic — 5 Phases × 4 Analytics Steps × Power BI/Python/R/Tableau
 # ---------------------------------------------------------------------------
 if view == VIEW_DIAG:
-    st.info("**What to do:** the diagnostic fills itself in. Review the top-line snapshot and five phases below, then download the **PDF** report. Open “Customize” only to change the KPI, segment or hypothesis.")
-    st.markdown("### 30-Day People Analytics & Strategy Diagnostic")
-    st.caption("HR analytics measures what is happening, people analytics explains why, and management consulting turns both into a decision. The four analytics steps (descriptive, diagnostic, predictive, prescriptive) are built into the five phases.")
+    st.info("**What to do:** review the 5 engagement phases paired with the 4 data analytics steps (**Descriptive, Diagnostic, Predictive, Prescriptive**) and **Power BI, Python, R Programming, Tableau**, then download the **PDF** report.")
+    st.markdown("### 30-Day People Analytics & Strategy Diagnostic (5 Phases × 4 Analytics Steps)")
+    st.caption("HR analytics measures what is happening, people analytics explains why, and management consulting turns both into a decision across Descriptive, Diagnostic, Predictive, and Prescriptive steps using Power BI, Python, R Programming, and Tableau.")
 
     _cust = st.expander("Customize the diagnostic (optional)", expanded=False)
     m_col1, m_col2, m_col3 = _cust.columns(3)
@@ -2402,17 +2485,17 @@ if view == VIEW_DIAG:
 
     tab_phases, tab_p12, tab_p3, tab_p45 = st.tabs(
         [
-            "🧭 5-Phase Blueprint",
-            "1–2: Frame & Baseline (PESTEL/SWOT/5 Forces)",
-            "3: Diagnose (Hypothesis, VRIN, BCG, Blue Ocean)",
-            "4–5: Decide & Act (RICE, Fairness, Monitor)",
+            "🧭 5-Phase + 4-Step Blueprint",
+            "1–2: Frame & Baseline (Descriptive)",
+            "3: Diagnose (Diagnostic · BCG/VRIN/Blue Ocean)",
+            "4–5: Decide & Act (Predictive & Prescriptive)",
         ]
     )
 
     with tab_phases:
         if exec_pack["pdf_bytes"] is not None:
             dl_button(
-                "📄 Download Complete 5-Phase Diagnostic Report (.pdf)",
+                "📄 Download Complete 5-Phase + 4-Step Diagnostic Report (.pdf)",
                 exec_pack["pdf_bytes"],
                 f"marec_5phase_diagnostic_{selected_table}.pdf",
                 "application/pdf",
@@ -2421,19 +2504,29 @@ if view == VIEW_DIAG:
         else:
             st.warning("Install `fpdf2` (`pip install fpdf2`) to enable PDF report download.")
 
-        st.markdown("#### 5-Phase Blueprint & Tooling Matrix (Python, R Programming, Power BI, Tableau)")
+        st.markdown("#### 5-Phase × 4-Step Analytics Matrix (Power BI, Python, R Programming, Tableau)")
         show_df(exec_pack["blueprint_df"])
         for p in ENGAGEMENT_PHASES:
+            if selected_ladder_sections and not any(step.lower() in p["analytics"].lower() for step in selected_ladder_sections):
+                continue
+            if selected_stack_sections and not any(tool.lower() in p["tools"].lower() for tool in selected_stack_sections):
+                continue
+            tool_breakdown = " · ".join(
+                f"<strong>{t}:</strong> {p['tool_playbooks'][t]}"
+                for t in CORE_STACK_TOOLS
+                if not selected_stack_sections or t in selected_stack_sections
+            )
             st.markdown(
                 html_block(
                     f"""
 <div class="phase-card">
 <div class="phase-title"><span class="phase-badge">{p['phase_num']}</span>{p['title']}</div>
-<div class="track-line"><span class="track-label">Analytics step</span>{p['analytics']}</div>
+<div class="track-line"><span class="track-label">4 Analytics Steps</span>{p['analytics']}</div>
 <div class="track-line"><span class="track-label">HR Analytics</span>{p['hr_analytics']}</div>
 <div class="track-line"><span class="track-label">People Analytics</span>{p['people_analytics']}</div>
 <div class="track-line"><span class="track-label">Consulting</span>{p['consulting']}</div>
-<div class="track-tools">Tools (Python · R Programming · Power BI · Tableau): {p['tools']}</div>
+<div class="track-tools">Stack (Power BI · Python · R Programming · Tableau): {p['tools']}</div>
+<div class="track-line" style="margin-top:0.35rem;">{tool_breakdown}</div>
 </div>
 """
                 ),
@@ -2441,13 +2534,13 @@ if view == VIEW_DIAG:
             )
 
     with tab_p12:
-        st.markdown("#### Phase 1: Frame the Decision")
+        st.markdown("#### Phase 1: Frame the Decision (Descriptive + Diagnostic Framing)")
         show_df(exec_pack["phase_1_df"])
-        st.markdown("#### Phase 2: Baseline & Environment (PESTEL, SWOT & Porter's Five Forces)")
+        st.markdown("#### Phase 2: Baseline & Environment (Descriptive — PESTEL, SWOT & Porter's Five Forces)")
         show_df(exec_pack["phase_2_df"])
 
     with tab_p3:
-        st.markdown("#### Phase 3: Diagnose — Benchmarks, Hypothesis Testing, VRIN & Blue Ocean")
+        st.markdown("#### Phase 3: Diagnose (Diagnostic — Benchmarks, Hypothesis Testing, VRIN & Blue Ocean)")
         show_df(exec_pack["phase_3_df"])
         st.markdown("#### BCG Matrix Positioning")
         if not exec_pack["bcg_df"].empty:
@@ -2460,9 +2553,9 @@ if view == VIEW_DIAG:
         p_m1.metric("Phase 4 RICE Score", exec_pack["rice_score"])
         p_m2.metric("Leading Segment", exec_pack["top_seg"])
         p_m3.metric("High-to-Low Spread", f"{exec_pack['spread_ratio']}x")
-        st.markdown("#### Phase 4: Decide (Cost/Benefit, Fairness Check & RICE Plan)")
+        st.markdown("#### Phase 4: Decide (Predictive + Prescriptive — Cost/Benefit, Fairness Check & RICE Plan)")
         show_df(exec_pack["phase_4_df"])
-        st.markdown("#### Phase 5: Act & Monitor (Scorecard, Accuracy/Drift & Human Approval)")
+        st.markdown("#### Phase 5: Act & Monitor (Prescriptive — Scorecard, Accuracy/Drift & Human Approval)")
         show_df(exec_pack["phase_5_df"])
 
 
@@ -2510,12 +2603,13 @@ if view == VIEW_SAFETY:
 
 
 # ---------------------------------------------------------------------------
-# Tab 5: scoping + People & HR Analytics selections + WBS + Gantt + PDF & PNG
+# Tab 5: Scope of Engagement & Proposal (5 Phases × 4 Steps + Power BI/Python/R/Tableau + WBS & Gantt)
 # ---------------------------------------------------------------------------
 if view == VIEW_SCOPE:
-    st.info("**What to do:** fill in the client and fee, pick the People & HR Analytics methods, KPIs, charts, and matrices you want in scope, review the WBS and Gantt chart, then download the **proposal PDF**.")
+    st.info("**What to do:** fill in the client, objective, and fee, select the **Power BI, Python, R Programming, and Tableau** sections and **5 Phases × 4 Analytics Steps** methods/KPIs/charts/matrices, review the WBS and Gantt chart, then download the **Scope of Engagement & Proposal PDF**.")
     st.markdown("### Scope of Engagement & Client Proposal")
 
+    st.markdown("#### A. Client & Engagement Details")
     sc1, sc2, sc3 = st.columns(3)
     client_org = sc1.text_input("Client / organization", key="sc_org")
     client_contact = sc2.text_input("Client signer name", key="sc_contact")
@@ -2529,21 +2623,43 @@ if view == VIEW_SCOPE:
     offer = next(o for o in OFFERS if o["name"] == offer_choice)
     position = [str(o["name"]) for o in OFFERS].index(offer_choice)
 
-    sc7, sc8 = st.columns(2)
-    decision_text = sc7.text_input("Decision this work supports", key="sc_decision", placeholder="e.g. Go live with automated banquet scheduling?")
-    tool_text = sc8.text_input("Tool or system in scope (if any)", key="sc_tool")
-    data_choice = st.multiselect("Data the client will provide", DATA_SOURCES, default=["Payroll", "Timekeeping"], key="sc_data")
+    st.markdown(
+        f"**Offer summary:** {offer['desc']}  \n"
+        f"**Primary deliverable:** `{offer['deliverable']}` · **Success measure:** `{offer['success']}`"
+    )
 
-    st.markdown("#### People & HR Analytics selections: KPIs, methods, charts, graphs & matrices")
+    sc7, sc8 = st.columns(2)
+    decision_text = sc7.text_input("Decision this scope supports", key="sc_decision", placeholder="e.g. Go live with automated banquet scheduling?")
+    tool_text = sc8.text_input("Tool or system in scope (if any)", key="sc_tool")
+    data_choice = st.multiselect("Data sources the client will provide", DATA_SOURCES, default=["HRIS", "Payroll", "Timekeeping"], key="sc_data")
+    exclusions_note = st.text_input("Custom scope exclusions or assumptions (optional)", key="sc_excl", placeholder="e.g. Multi-property rollout beyond Las Vegas is Phase 2")
+
+    st.markdown("#### B. Platform & Analytics Step Sections (Power BI · Python · R Programming · Tableau × 5 Phases & 4 Analytics Steps)")
+    sec_c1, sec_c2 = st.columns(2)
+    proposal_stack_sections = sec_c1.multiselect(
+        "Platform sections to include in scope & proposal:",
+        options=CORE_STACK_TOOLS,
+        default=selected_stack_sections or CORE_STACK_TOOLS,
+        key=f"sc_stack_sec_{position}",
+    )
+    proposal_ladder_sections = sec_c2.multiselect(
+        "4 Analytics steps to emphasize across the 5 phases:",
+        options=list(LADDER_STEPS),
+        default=selected_ladder_sections or list(LADDER_STEPS),
+        key=f"sc_ladder_sec_{position}",
+    )
+
+    st.markdown("#### C. HR Analytics & People Analytics Selections: KPIs, Methods, Charts, Graphs & Matrices")
     st.caption(
-        "⭐ = recommended for this offer (pre-selected). Choose any People Analytics or HR Analytics methods—including "
-        "Monte Carlo simulation, Normal Distribution / Z-score modeling, KPIs, charts/graphs, and matrices—to include in the proposal."
+        "⭐ = recommended for this offer (pre-selected). Choose any HR & People Analytics items—including "
+        "Normal Distribution / Z-score modeling, Monte Carlo simulation, KPIs, charts/graphs, and matrices—"
+        "filtered by your selected Power BI, Python, R Programming, and Tableau sections."
     )
 
     m_act1, m_act2, m_act3 = st.columns(3)
     with m_act1:
         if st.button("⭐ Apply recommended for offer", key="mth_apply_rec"):
-            for idx, (_, _, _, rec_offers) in enumerate(ANALYTICS_METHOD_CATALOG):
+            for idx, (_, _, _, _, _, rec_offers) in enumerate(ANALYTICS_METHOD_CATALOG):
                 st.session_state[f"mth_{position}_{idx}"] = position in rec_offers
             st.rerun()
     with m_act2:
@@ -2563,13 +2679,18 @@ if view == VIEW_SCOPE:
     for c_idx, cat_name in enumerate(categories):
         with cat_cols_ui[c_idx % 2]:
             with st.expander(f"📌 {cat_name}", expanded=True):
-                for idx, (m_cat, m_name, m_desc, rec_offers) in enumerate(ANALYTICS_METHOD_CATALOG):
+                for idx, (m_cat, m_name, m_desc, m_steps, m_tools, rec_offers) in enumerate(ANALYTICS_METHOD_CATALOG):
                     if m_cat != cat_name:
+                        continue
+                    if proposal_stack_sections and not any(t in proposal_stack_sections for t in m_tools):
+                        continue
+                    if proposal_ladder_sections and not any(s in proposal_ladder_sections for s in m_steps):
                         continue
                     m_key = f"mth_{position}_{idx}"
                     st.session_state.setdefault(m_key, position in rec_offers)
                     star = "⭐ " if position in rec_offers else ""
-                    if st.checkbox(f"{star}**{m_name}** — _{m_desc}_", key=m_key):
+                    meta_tag = f"{'/'.join(m_steps)} · {', '.join(m_tools)}"
+                    if st.checkbox(f"{star}**{m_name}** — _{m_desc}_ `[{meta_tag}]`", key=m_key):
                         selected_methods.append(m_name)
 
     custom_methods_raw = st.text_input(
@@ -2585,32 +2706,32 @@ if view == VIEW_SCOPE:
 
     if selected_methods:
         st.markdown(
-            f"**Selected for proposal ({len(selected_methods)}):** " + " · ".join(f"`{m}`" for m in selected_methods)
+            f"**Selected for scope & proposal ({len(selected_methods)}):** " + " · ".join(f"`{m}`" for m in selected_methods)
         )
     else:
         st.info("No analytics methods, KPIs, charts, or matrices ticked yet—use the buttons above or tick items in any category.")
 
-    st.markdown("#### Fee & terms")
+    st.markdown("#### D. Investment, Value Case & Terms")
     f1, f2, f3 = st.columns(3)
     fee_amount = f1.number_input("Professional fee (USD)", min_value=0, value=0, step=500, key="sc_fee")
     payment_terms = f2.text_input("Payment terms", value="50% on signature, 50% on delivery of the final readout. Invoices due in 15 days.", key="sc_pay")
     notice_days = f3.number_input("Termination notice (days)", 0, 60, 14, key="sc_notice")
     fee_note = st.text_input("Fee note (optional)", key="sc_fee_note", placeholder="e.g. Travel billed at cost with prior approval")
 
-    with st.expander("💰 Value case: what overtime reduction could be worth (optional)"):
+    with st.expander("💰 Value case: what overtime or labor reduction could be worth (optional)"):
         v1, v2 = st.columns(2)
-        ot_spend = v1.number_input("Client's annual overtime spend (USD)", min_value=0, value=0, step=10000, key="sc_ot")
+        ot_spend = v1.number_input("Client's annual overtime or target labor spend (USD)", min_value=0, value=0, step=10000, key="sc_ot")
         ot_cut = v2.slider("Target reduction (%)", 1, 30, 8, key="sc_otcut")
         value_note = ""
         if ot_spend:
             saving = ot_spend * ot_cut / 100
-            value_note = f"Reducing ${ot_spend:,.0f} of annual overtime by {ot_cut}% is worth about ${saving:,.0f} a year. A planning estimate, not a guarantee."
+            value_note = f"Reducing ${ot_spend:,.0f} of annual spend by {ot_cut}% is worth about ${saving:,.0f} a year. A planning estimate, not a guarantee."
             m1, m2 = st.columns(2)
             m1.metric("Estimated annual value", f"${saving:,.0f}")
             if fee_amount:
                 m2.metric("Value ÷ fee", f"{saving / fee_amount:.1f}x")
 
-    st.markdown("#### 5-Phase checklist: tick what goes into the proposal")
+    st.markdown("#### E. 5-Phase Scope Checklist: Tick Work Included in the Proposal")
     st.caption("⭐ = recommended for this offer (already ticked). Only ticked and added items appear in the proposal.")
     if st.button("↺ Reset to recommended", key="reset_checklist"):
         for num, options in PHASE_CHECKLIST.items():
@@ -2621,7 +2742,7 @@ if view == VIEW_SCOPE:
     for phase in ENGAGEMENT_PHASES:
         num = phase["phase_num"]
         selected[num] = []
-        with st.expander(f"Phase {num}: {phase['title']}", expanded=True):
+        with st.expander(f"Phase {num}: {phase['title']} · _{phase['analytics']}_", expanded=True):
             for i, (track, label, rec) in enumerate(PHASE_CHECKLIST[num]):
                 key = f"chk_{position}_{num}_{i}"
                 st.session_state.setdefault(key, position in rec)
@@ -2630,9 +2751,12 @@ if view == VIEW_SCOPE:
                 if st.checkbox(f"{star}{label}  ·  _{track}{tag}_", key=key):
                     selected[num].append(label)
 
-    with st.expander("🤖 AI recommendations (optional)"):
+    with st.expander("🤖 AI scope suggestions (optional)"):
         st.markdown("**1.** Copy this prompt into your AI chat. It leaves out the client's name, but check the decision and tool text first.")
-        st.code(build_ai_prompt(offer, client_type, decision_text, tool_text, data_choice, selected, selected_methods), language="text")
+        st.code(
+            build_ai_prompt(offer, client_type, decision_text, tool_text, data_choice, selected, selected_methods, proposal_stack_sections),
+            language="text",
+        )
         st.markdown("**2.** Paste the suggestions you want to keep below, one per line, starting with the phase number.")
         added_text = st.text_area("Items to add", key=f"cust_{position}", placeholder="2: Review shift-bid and seniority rules")
     added, skipped = parse_added_items(added_text)
@@ -2649,14 +2773,19 @@ if view == VIEW_SCOPE:
     m_sum2.metric("Selected analytics methods / outputs", len(selected_methods))
     if total_items > limit:
         st.warning(f"That is a lot to commit to for this offer. Consider keeping it to {limit} or fewer.")
-    covered = steps_for([x for v in selected.values() for x in v])
-    st.markdown("**Analytics steps covered:** " + " · ".join(f"{'✅' if x in covered else '⬜'} {x}" for x in LADDER_STEPS))
+    covered = steps_for([x for v in selected.values() for x in v], selected_methods)
+    st.markdown("**4 Analytics steps covered:** " + " · ".join(f"{'✅' if x in covered else '⬜'} {x}" for x in LADDER_STEPS))
     heavy = "Predictive" in covered or "Optimize schedules and resources" in selected["4"]
     if heavy and position != 2:
         st.warning("Forecasting and optimization need enough clean history and usually more time. Check the schedule and fee.")
     if empty:
         st.warning(f"Phase {', '.join(empty)} has nothing ticked.")
-    tools_choice = st.multiselect("Software to name in the proposal (optional)", PROPOSAL_TOOLS, default=["Power BI", "Python"], key="sc_tools")
+    tools_choice = st.multiselect(
+        "Platform & analytics tools to name in the proposal (optional)",
+        PROPOSAL_TOOLS,
+        default=proposal_stack_sections or CORE_STACK_TOOLS,
+        key="sc_tools",
+    )
 
     wbs_df, gantt_df = build_marec_wbs_and_schedule(
         offer, decision_text, tool_text, data_choice, kickoff_date, selected, selected_methods
@@ -2664,15 +2793,14 @@ if view == VIEW_SCOPE:
     wbs_png = build_wbs_png(offer_choice, wbs_df)
     gantt_png = build_gantt_png(gantt_df)
 
-    st.markdown("#### Work Breakdown Structure by Phase")
+    st.markdown("#### F. Work Breakdown Structure (WBS) & Gantt Schedule")
     st.image(wbs_png)
-    st.markdown("#### Gantt Chart by Phase")
     st.image(gantt_png)
     with st.expander("WBS and schedule tables"):
         show_df(wbs_df)
         show_df(gantt_df[["Task", "Practice", "Start Date", "Target End", "Duration (Days)"]])
 
-    st.markdown("#### Sign & download")
+    st.markdown("#### G. Sign & Download Scope of Engagement & Proposal")
     try:
         passcode = str(st.secrets.get("SIGNER_PASSCODE", ""))
     except Exception:
@@ -2714,6 +2842,7 @@ if view == VIEW_SCOPE:
         signature_png=signature_png,
         tools=tools_choice,
         selected_methods=selected_methods,
+        exclusions_note=exclusions_note,
     )
 
     slug = re.sub(r"[^A-Za-z0-9]+", "_", client_org).strip("_") or "Client"
@@ -2721,7 +2850,7 @@ if view == VIEW_SCOPE:
     with d1:
         if pdf_bytes is not None:
             state = "Signed" if signature_png else "Draft"
-            dl_button(f"📄 Download {state} Proposal (.pdf)", pdf_bytes, f"MAREC_Proposal_{slug}_{state}.pdf", "application/pdf", "dl_scope_pdf")
+            dl_button(f"📄 Download {state} Scope & Proposal (.pdf)", pdf_bytes, f"MAREC_Scope_Proposal_{slug}_{state}.pdf", "application/pdf", "dl_scope_pdf")
         else:
             st.warning("Install `fpdf2` to enable PDF proposals.")
     with d2:
@@ -2779,6 +2908,8 @@ def build_phase_prompt(phase: Dict[str, str], extra: Dict[str, object], decision
     lines = [
         "Act as a hospitality management consultant and people analytics advisor.",
         f"Phase {phase['phase_num']} of 5: {phase['title']}.",
+        f"Analytics steps: {phase['analytics']}",
+        f"Stack: Power BI, Python, R Programming, Tableau.",
         f"Decision: {decision.strip() or '[describe the decision, with no client or employee names]'}",
         f"Task: {extra['prompt']}",
     ]
@@ -2791,7 +2922,7 @@ def build_phase_prompt(phase: Dict[str, str], extra: Dict[str, object], decision
 if view == VIEW_CHECK:
     st.info("**For you, not the client:** tick items as you go, then copy a prompt into your AI chat box. "
             "Never paste client names or unmasked data.")
-    st.markdown("### 5-Phase Consultant Checklist")
+    st.markdown("### 5-Phase Consultant Checklist (with 4 Analytics Steps & Power BI · Python · R · Tableau)")
     done = st.session_state.setdefault("ck_done", {})
     decision = st.text_input("Decision being worked on (no names)", value=st.session_state.get("ck_decision", ""),
                              placeholder="e.g. Go live with automated banquet scheduling?")
@@ -2801,7 +2932,7 @@ if view == VIEW_CHECK:
     tabs = st.tabs([f"{p['phase_num']}. {p['title']}" for p in ENGAGEMENT_PHASES])
     for tab, phase, extra in zip(tabs, ENGAGEMENT_PHASES, CONSULTANT_CHECKLIST):
         with tab:
-            st.caption(f"Analytics step: {phase['analytics']}")
+            st.caption(f"Analytics steps: {phase['analytics']} | Tools: {phase['tools']}")
             open_items = []
             for i, item in enumerate(extra["items"]):
                 key = f"ck_{phase['phase_num']}_{i}"
@@ -2829,9 +2960,9 @@ if view == VIEW_CHECK:
 # ---------------------------------------------------------------------------
 if view == VIEW_DEV:
     st.info("**Optional:** only needed if you are handing code to a developer.")
-    st.markdown("### Developer Integration Studio")
-    dev_tab1, dev_tab2, dev_tab3, dev_tab4, dev_tab5 = st.tabs(
-        ["📄 Schema Brief", "🐍 Python", "📊 R", "🐘 PostgreSQL DDL", "📈 Power BI"]
+    st.markdown("### Developer Integration Studio (Power BI · Python · R Programming · Tableau)")
+    dev_tab1, dev_tab2, dev_tab3, dev_tab4, dev_tab5, dev_tab6 = st.tabs(
+        ["📄 Schema Brief", "📈 Power BI", "🐍 Python", "📊 R Programming", "📉 Tableau", "🐘 PostgreSQL DDL"]
     )
     artifacts = generate_dev_artifacts(
         table_name=selected_table,
@@ -2844,17 +2975,19 @@ if view == VIEW_DEV:
     with dev_tab1:
         st.code(artifacts["Schema Brief"], language="text")
     with dev_tab2:
-        st.code(artifacts["Python"], language="python")
-    with dev_tab3:
-        st.code(artifacts["R"], language="r")
-    with dev_tab4:
-        st.code(artifacts["PostgreSQL DDL"], language="sql")
-    with dev_tab5:
         st.code(artifacts["Power BI"], language="dax")
+    with dev_tab3:
+        st.code(artifacts["Python"], language="python")
+    with dev_tab4:
+        st.code(artifacts["R Programming"], language="r")
+    with dev_tab5:
+        st.code(artifacts["Tableau"], language="text")
+    with dev_tab6:
+        st.code(artifacts["PostgreSQL DDL"], language="sql")
 
 
 st.markdown(
-    f'<div class="marec-footer">Marec Insights Studio · {TAGLINE} · People Analytics, Data Science &amp; Management Consulting · Las Vegas, NV · '
+    f'<div class="marec-footer">Marec Insights Studio · {TAGLINE} · Power BI · Python · R Programming · Tableau · Las Vegas, NV · '
     f'Founded by {FOUNDER_NAME} · {CONTACT_EMAIL} · {CONTACT_PHONE} · '
     f'<a href="{SITE_URL}" style="color:#67E8F9;">marec.site</a></div>',
     unsafe_allow_html=True,
