@@ -3,7 +3,6 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
-import json
 import os
 import re
 import textwrap
@@ -552,9 +551,9 @@ VIEW_CLEAN = "🧹 Clean & mask data"
 VIEW_VAL = "✅ Check an AI tool"
 VIEW_DIAG = "📊 30-day diagnostic"
 VIEW_SAFETY = "🛡️ AI safety checklist"
-"📝 Scope of Engagement & Proposal",
-"💻 Developer code",
-"☑️ 5-phase checklist",
+VIEW_SCOPE = "📝 Scope of Engagement & Proposal"
+VIEW_DEV = "💻 Developer code"
+VIEW_CHECK = "☑️ 5-phase checklist"
 
 PII_PATTERNS: Dict[str, re.Pattern[str]] = {
     "email": re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$"),
@@ -1000,8 +999,6 @@ def _guess(cols: List[str], keys: Tuple[str, ...], default: str = "(none)") -> s
 # ---------------------------------------------------------------------------
 # MAREC Insights WBS, Gantt chart builder & proposal PDF generator
 # ---------------------------------------------------------------------------
-# Checklist per phase: (track, item as worded in the proposal, offers that recommend it)
-# Offer positions: 0 = AI tool validation, 1 = 30-day diagnostic, 2 = quarterly review
 PHASE_CHECKLIST: Dict[str, List[Tuple[str, str, Tuple[int, ...]]]] = {
     "1": [
         ("Consulting", "Agree the decision, owner and success measures", (0, 1, 2)),
@@ -1123,10 +1120,8 @@ def build_marec_wbs_and_schedule(
     data_txt = ", ".join(data_choice) if data_choice else "client exports"
     tool_txt = tool_text or "the target workflow"
 
-    # One entry per MAREC engagement phase: (practice lead, share of schedule, phase deliverable)
     plan = [
-        ("Consulting + People Analytics", 0.15,
-         f"Agreed scope for: {decision_text or offer['name']}"),
+        ("Consulting + People Analytics", 0.15, f"Agreed scope for: {decision_text or offer['name']}"),
         ("HR Analytics + Consulting", 0.25, f"Current-state summary from {data_txt}"),
         ("People Analytics", 0.25, f"Findings for {tool_txt}"),
         ("Management Consulting", 0.20, "Recommendations for leadership decision"),
@@ -1197,7 +1192,6 @@ def build_gantt_png(gantt_df: pd.DataFrame) -> bytes:
 
 
 def build_wbs_png(offer_name: str, wbs_df: pd.DataFrame) -> bytes:
-    # Box heights follow the checked items, so the chart grows or shrinks with the scope.
     columns = []
     for row in wbs_df.to_dict("records"):
         number = row["WBS"].split(".")[0]
@@ -1354,7 +1348,7 @@ def generate_proposal_pdf_bytes(
     pdf.add_page()
     pdf.section_heading("3. Work Breakdown Structure by Phase")
     wbs_w, wbs_h = Image.open(io.BytesIO(wbs_png)).size
-    draw_w = min(pdf.epw, 170.0 * wbs_w / wbs_h)  # never taller than 170 mm
+    draw_w = min(pdf.epw, 170.0 * wbs_w / wbs_h)
     pdf.image(io.BytesIO(wbs_png), x=pdf.l_margin + (pdf.epw - draw_w) / 2, w=draw_w)
     pdf.ln(3)
     table([["Phase", "Phase deliverable", "Weeks"]] + [
@@ -1398,7 +1392,6 @@ def generate_proposal_pdf_bytes(
         "Unmasked data stays restricted, and a named human reviewer approves outputs that affect people."
     )
 
-    # Signature block is kept together on one page
     heading("9. Acceptance & Signatures", need=85)
     pdf.body_text(
         f"By signing, {org} accepts the scope, schedule, fee and terms of this proposal and authorizes MAREC Insights to begin."
@@ -2025,16 +2018,15 @@ if len(_table_names) > 1:
     selected_table = st.selectbox(
         "Which sheet or file do you want to work with?",
         options=_table_names,
-        format_func=lambda name: f"{name} ({sources_map[name].shape[0]} rows Ã— {sources_map[name].shape[1]} cols)",
+        format_func=lambda name: f"{name} ({sources_map[name].shape[0]} rows × {sources_map[name].shape[1]} cols)",
     )
 else:
     selected_table = _table_names[0]
-    st.caption(f"Working with: `{selected_table}` ({sources_map[selected_table].shape[0]} rows Ã— {sources_map[selected_table].shape[1]} cols)")
+    st.caption(f"Working with: `{selected_table}` ({sources_map[selected_table].shape[0]} rows × {sources_map[selected_table].shape[1]} cols)")
 
 raw_table_df = sources_map[selected_table]
 
 st.markdown("### Step 2 · What do you want to do?")
-# Keep checklist ticks when switching tasks or offers
 for _k in list(st.session_state.keys()):
     if str(_k).startswith(("chk_", "cust_")):
         st.session_state[_k] = st.session_state[_k]
@@ -2051,7 +2043,7 @@ custom_hints_list: List[str] = []
 custom_regex_patterns: List[Tuple[str, re.Pattern[str]]] = []
 
 if view == VIEW_CLEAN:
-🧩 🧩 Custom masking rules for HIPAA, payroll & IP (optional)", expanded=False):
+    with st.expander("🧩 Custom masking rules for HIPAA, payroll & IP (optional)", expanded=False):
         c_hints_raw = st.text_input(
             "Extra sensitive column name keywords (comma-separated)",
             value="badge_id, pt_code, cap_rate, room_block_rule",
@@ -2121,7 +2113,7 @@ if view == VIEW_CLEAN:
     combined_xlsx = build_excel_bytes({"Cleaned_Real": cleaned_df, "Masked_Safe": sanitized_df})
     if combined_xlsx is not None:
         dl_button(
-📊 📊 Download Combined Excel Workbook (.xlsx — Cleaned_Real + Masked_Safe tabs)",
+            "📊 Download Combined Excel Workbook (.xlsx — Cleaned_Real + Masked_Safe tabs)",
             combined_xlsx,
             f"{selected_table}_Workbook_{date.today().isoformat()}.xlsx",
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -2470,7 +2462,7 @@ if view == VIEW_SAFETY:
 
 
 # ---------------------------------------------------------------------------
-# Tab 5: scoping + WBS + Gantt chart + one-click PDF & Excel downloads
+# Tab 5: scoping + WBS + Gantt chart + one-click PDF & PNG downloads
 # ---------------------------------------------------------------------------
 if view == VIEW_SCOPE:
     st.info("**What to do:** fill in the client and fee, review the WBS and Gantt chart, then download the **proposal PDF** and send it for signature.")
@@ -2510,12 +2502,12 @@ if view == VIEW_SCOPE:
             m1, m2 = st.columns(2)
             m1.metric("Estimated annual value", f"${saving:,.0f}")
             if fee_amount:
-                m2.metric("Value Ã· fee", f"{saving / fee_amount:.1f}x")
+                m2.metric("Value ÷ fee", f"{saving / fee_amount:.1f}x")
 
     st.markdown("#### 5-Phase checklist: tick what goes into the proposal")
     st.caption("⭐ = recommended for this offer (already ticked). Only ticked and added items appear in the proposal.")
     position = [str(o["name"]) for o in OFFERS].index(offer_choice)
-    if st.button("â†º Reset to recommended", key="reset_checklist"):
+    if st.button("↺ Reset to recommended", key="reset_checklist"):
         for num, options in PHASE_CHECKLIST.items():
             for i, (_, _, rec) in enumerate(options):
                 st.session_state[f"chk_{position}_{num}_{i}"] = position in rec
@@ -2551,7 +2543,7 @@ if view == VIEW_SCOPE:
     if total_items > limit:
         st.warning(f"That is a lot to commit to for this offer. Consider keeping it to {limit} or fewer.")
     covered = steps_for([x for v in selected.values() for x in v])
-    st.markdown("**Analytics steps covered:** " + " · ".join(f"{'✅' if x in covered else 'â¬œ'} {x}" for x in LADDER_STEPS))
+    st.markdown("**Analytics steps covered:** " + " · ".join(f"{'✅' if x in covered else '⬜'} {x}" for x in LADDER_STEPS))
     heavy = "Predictive" in covered or "Optimize schedules and resources" in selected["4"]
     if heavy and position != 2:
         st.warning("Forecasting and optimization need enough clean history and usually more time. Check the schedule and fee.")
@@ -2572,7 +2564,6 @@ if view == VIEW_SCOPE:
         show_df(gantt_df[["Task", "Practice", "Start Date", "Target End", "Duration (Days)"]])
 
     st.markdown("#### Sign & download")
-    # Set SIGNER_PASSCODE in .streamlit/secrets.toml so visitors cannot issue proposals in your name.
     try:
         passcode = str(st.secrets.get("SIGNER_PASSCODE", ""))
     except Exception:
@@ -2691,7 +2682,6 @@ if view == VIEW_CHECK:
     st.info("**For you, not the client:** tick items as you go, then copy a prompt into your AI chat box. "
             "Never paste client names or unmasked data.")
     st.markdown("### 5-Phase Consultant Checklist")
-    # Ticks are kept in their own store so they survive switching between tasks.
     done = st.session_state.setdefault("ck_done", {})
     decision = st.text_input("Decision being worked on (no names)", value=st.session_state.get("ck_decision", ""),
                              placeholder="e.g. Go live with automated banquet scheduling?")
@@ -2703,7 +2693,7 @@ if view == VIEW_CHECK:
         with tab:
             st.caption(f"Analytics step: {phase['analytics']}")
             open_items = []
-            for i, item in enumerate(extra["items"]):  # type: ignore[arg-type]
+            for i, item in enumerate(extra["items"]):
                 key = f"ck_{phase['phase_num']}_{i}"
                 if key not in st.session_state:
                     st.session_state[key] = done.get(key, False)
@@ -2731,7 +2721,7 @@ if view == VIEW_DEV:
     st.info("**Optional:** only needed if you are handing code to a developer.")
     st.markdown("### Developer Integration Studio")
     dev_tab1, dev_tab2, dev_tab3, dev_tab4, dev_tab5 = st.tabs(
-        ["📄 Schema Brief", "ðŸ Python", "📊 R", "ðŸ˜ PostgreSQL DDL", "📈 Power BI"]
+        ["📄 Schema Brief", "🐍 Python", "📊 R", "🐘 PostgreSQL DDL", "📈 Power BI"]
     )
     artifacts = generate_dev_artifacts(
         table_name=selected_table,
@@ -2759,23 +2749,3 @@ st.markdown(
     f'<a href="{SITE_URL}" style="color:#67E8F9;">marec.site</a></div>',
     unsafe_allow_html=True,
 )
-import zipfile
-
-def build_app_zip_bytes() -> bytes:
-    """Packages streamlit_app.py, requirements.txt, HOW_TO_USE.md, config, and assets into a .zip."""
-    buf = io.BytesIO()
-    include_files = [
-        APP_DIR / "streamlit_app.py",
-        APP_DIR / "requirements.txt",
-        APP_DIR / "HOW_TO_USE.md",
-        APP_DIR / ".streamlit" / "config.toml",
-    ]
-    if (APP_DIR / "assets").exists():
-        for p in sorted((APP_DIR / "assets").iterdir()):
-            if p.is_file() and not p.name.startswith("_tmp_"):
-                include_files.append(p)
-    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for fpath in include_files:
-            if fpath.exists():
-                zf.write(fpath, arcname=str(fpath.relative_to(APP_DIR)))
-    return buf.getvalue()
