@@ -78,90 +78,17 @@ def _logo_bytes() -> Optional[bytes]:
 
 @lru_cache(maxsize=8)
 def _logo_resized(max_px: int) -> Optional[bytes]:
-    """Renders the circular cyan-to-magenta parrot mark cleanly on a dark background."""
-    size = max(int(max_px), 128)
+    raw = _logo_bytes()
+    if raw is None or Image is None:
+        return raw
     try:
-        from PIL import ImageDraw
-        scale = 4
-        s = size * scale
-        canvas = Image.new("RGBA", (s, s), (6, 17, 38, 255))
-
-        # Build horizontal cyan -> blue -> purple -> magenta gradient mask
-        grad_row = np.linspace(0.0, 1.0, s, dtype=np.float32)
-        c1 = np.array([34, 211, 238], dtype=np.float32)   # cyan
-        c2 = np.array([99, 102, 241], dtype=np.float32)   # indigo/violet
-        c3 = np.array([236, 72, 153], dtype=np.float32)   # magenta/pink
-
-        mid = 0.52
-        rgb_line = np.zeros((s, 3), dtype=np.float32)
-        left_mask = grad_row <= mid
-        t_left = np.clip(grad_row[left_mask] / mid, 0.0, 1.0)[:, None]
-        rgb_line[left_mask] = (1.0 - t_left) * c1 + t_left * c2
-
-        right_mask = ~left_mask
-        t_right = np.clip((grad_row[right_mask] - mid) / (1.0 - mid), 0.0, 1.0)[:, None]
-        rgb_line[right_mask] = (1.0 - t_right) * c2 + t_right * c3
-
-        grad_img = Image.fromarray(
-            np.broadcast_to(rgb_line.astype(np.uint8)[None, :, :], (s, s, 3)),
-            mode="RGB",
-        ).convert("RGBA")
-
-        # Draw parrot artwork onto an alpha mask
-        mask = Image.new("L", (s, s), 0)
-        dm = ImageDraw.Draw(mask)
-
-        pad = int(0.06 * s)
-        ring_w = int(0.055 * s)
-        # Outer broken ring arc
-        dm.arc([pad, pad, s - pad, s - pad], start=125, end=65, fill=255, width=ring_w)
-
-        # Eye circle
-        eye_cx, eye_cy = int(0.50 * s), int(0.35 * s)
-        eye_r = int(0.068 * s)
-        dm.ellipse([eye_cx - eye_r, eye_cy - eye_r, eye_cx + eye_r, eye_cy + eye_r], fill=255)
-
-        # Curved beak on right
-        dm.pieslice(
-            [int(0.45 * s), int(0.28 * s), int(0.86 * s), int(0.68 * s)],
-            start=-45,
-            end=55,
-            fill=255,
-        )
-        dm.chord(
-            [int(0.50 * s), int(0.32 * s), int(0.82 * s), int(0.62 * s)],
-            start=-35,
-            end=45,
-            fill=0,
-        )
-
-        # Wing / crest feathers on lower-left
-        feather_boxes = [
-            ([int(0.20 * s), int(0.48 * s), int(0.52 * s), int(0.60 * s)], 20, 75, int(0.042 * s)),
-            ([int(0.24 * s), int(0.56 * s), int(0.54 * s), int(0.68 * s)], 15, 75, int(0.042 * s)),
-            ([int(0.29 * s), int(0.64 * s), int(0.56 * s), int(0.76 * s)], 10, 75, int(0.040 * s)),
-        ]
-        for fbox, a0, a1, fw in feather_boxes:
-            dm.arc(fbox, start=a0, end=a1, fill=255, width=fw)
-
-        # Inner neck contour
-        dm.arc(
-            [int(0.18 * s), int(0.18 * s), int(0.82 * s), int(0.82 * s)],
-            start=135,
-            end=265,
-            fill=255,
-            width=int(0.036 * s),
-        )
-
-        parrot_rgba = Image.composite(grad_img, Image.new("RGBA", (s, s), (6, 17, 38, 0)), mask)
-        canvas = Image.alpha_composite(canvas, parrot_rgba)
-        final_img = canvas.resize((size, size), resample=Image.Resampling.LANCZOS)
-
+        img = Image.open(io.BytesIO(raw)).convert("RGBA")
+        img.thumbnail((max_px, max_px))
         buf = io.BytesIO()
-        final_img.save(buf, format="PNG")
+        img.save(buf, format="PNG")
         return buf.getvalue()
     except Exception:
-        return _logo_bytes()
+        return raw
 
 
 def logo_data_uri(max_px: int = 240) -> str:
@@ -210,10 +137,8 @@ st.markdown(
     border: 1px solid #1E3A6E; border-radius: 14px;
     padding: 1.2rem 1.6rem; margin-bottom: 1rem;
 }
-.hero-brand-col { display: flex; flex-direction: column; align-items: center; gap: 0.45rem; flex-shrink: 0; }
-.hero-logo { width: 124px; height: 124px; border-radius: 50%; object-fit: cover; display: block; flex-shrink: 0;
-    border: 2px solid #22D3EE; box-shadow: 0 0 28px rgba(34, 211, 238, 0.25); }
-.hero-logo-caption { color: #F8FAFC; font-size: 0.92rem; font-weight: 700; letter-spacing: 0.03em; text-align: center; }
+.hero-logo { width: 118px; height: 118px; border-radius: 50%; flex-shrink: 0;
+    box-shadow: 0 0 28px rgba(34, 211, 238, 0.25); }
 .marec-kicker { color: #22D3EE; font-family: monospace; font-size: 0.85rem;
     font-weight: 700; letter-spacing: 0.04em; margin-bottom: 0.3rem; }
 .marec-title { color: #F8FAFC; font-size: 1.75rem; font-weight: 800; line-height: 1.2; margin: 0 0 0.4rem 0; }
@@ -1504,34 +1429,6 @@ def generate_proposal_pdf_bytes(
     pdf.kv_row("Analytics steps covered", ", ".join(covered) or "To be defined")
     if selected_methods:
         pdf.kv_row("KPIs, methods, charts & matrices", ", ".join(selected_methods))
-    _pdf_ladder_df = build_ladder_tool_breakdown(
-        selected_methods=selected_methods or [],
-        selected_items={r["WBS"].split(".")[0]: [x for x in r["Included work"].split("\n") if x] for r in rows},
-        active_tools=tools or CORE_STACK_TOOLS,
-        active_steps=covered or list(LADDER_STEPS),
-    )
-    if not _pdf_ladder_df.empty:
-        table(
-            [["Analytics step", "Selected methods / KPIs", "Tools & role"]] + [
-                [str(r["Analytics Step"]), str(r["Selected Methods / KPIs"]), str(r["Tool Execution"])]
-                for r in _pdf_ladder_df.to_dict("records")
-            ],
-            (32, 62, 70),
-        )
-    _pdf_ladder_df = build_ladder_tool_breakdown(
-        selected_methods=selected_methods or [],
-        selected_items={r["WBS"].split(".")[0]: [x for x in r["Included work"].split("\n") if x] for r in rows},
-        active_tools=tools or CORE_STACK_TOOLS,
-        active_steps=covered or list(LADDER_STEPS),
-    )
-    if not _pdf_ladder_df.empty:
-        table(
-            [["Analytics step", "Selected methods / KPIs", "Tools & role"]] + [
-                [str(r["Analytics Step"]), str(r["Selected Methods / KPIs"]), str(r["Tool Execution"])]
-                for r in _pdf_ladder_df.to_dict("records")
-            ],
-            (32, 62, 70),
-        )
     if tools:
         pdf.kv_row("Tools", ", ".join(tools))
     pdf.kv_row("Final deliverable", str(offer["deliverable"]))
@@ -2205,14 +2102,7 @@ with st.sidebar:
 # Hero banner
 # ---------------------------------------------------------------------------
 _logo_uri = logo_data_uri(260)
-_logo_html = (
-    f'<div class="hero-brand-col">'
-    f'<img class="hero-logo" src="{_logo_uri}" alt="Marec Insights parrot"/>'
-    f'<div class="hero-logo-caption">Marec Insights</div>'
-    f'</div>'
-    if _logo_uri
-    else '<div class="hero-brand-col"><div class="hero-logo-caption">Marec Insights</div></div>'
-)
+_logo_html = f'<img class="hero-logo" src="{_logo_uri}" alt="MAREC Insights parrot logo"/>' if _logo_uri else ""
 st.markdown(
     html_block(
         f"""
@@ -2268,7 +2158,9 @@ else:
 raw_table_df = sources_map[selected_table]
 
 st.markdown("### Step 2 · What do you want to do?")
-
+for _k in list(st.session_state.keys()):
+    if str(_k).startswith(("chk_", "cust_", "mth_")):
+        st.session_state[_k] = st.session_state[_k]
 
 view = st.radio(
     "Choose a task",
@@ -2743,29 +2635,18 @@ if view == VIEW_SCOPE:
     exclusions_note = st.text_input("Custom scope exclusions or assumptions (optional)", key="sc_excl", placeholder="e.g. Multi-property rollout beyond Las Vegas is Phase 2")
 
     st.markdown("#### B. Platform & Analytics Step Sections (Power BI · Python · R Programming · Tableau × 5 Phases & 4 Analytics Steps)")
-    _safe_default_stack = [t for t in (selected_stack_sections or CORE_STACK_TOOLS) if t in CORE_STACK_TOOLS] or list(CORE_STACK_TOOLS)
-    _safe_default_ladder = [s for s in (selected_ladder_sections or list(LADDER_STEPS)) if s in LADDER_STEPS] or list(LADDER_STEPS)
-    _stack_key = f"sc_stack_sec_{position}"
-    _ladder_key = f"sc_ladder_sec_{position}"
-    if _stack_key not in st.session_state:
-        st.session_state[_stack_key] = _safe_default_stack
-    else:
-        st.session_state[_stack_key] = [t for t in st.session_state[_stack_key] if t in CORE_STACK_TOOLS]
-    if _ladder_key not in st.session_state:
-        st.session_state[_ladder_key] = _safe_default_ladder
-    else:
-        st.session_state[_ladder_key] = [s for s in st.session_state[_ladder_key] if s in LADDER_STEPS]
-
     sec_c1, sec_c2 = st.columns(2)
     proposal_stack_sections = sec_c1.multiselect(
         "Platform sections to include in scope & proposal:",
         options=CORE_STACK_TOOLS,
-        key=_stack_key,
+        default=selected_stack_sections or CORE_STACK_TOOLS,
+        key=f"sc_stack_sec_{position}",
     )
     proposal_ladder_sections = sec_c2.multiselect(
         "4 Analytics steps to emphasize across the 5 phases:",
         options=list(LADDER_STEPS),
-        key=_ladder_key,
+        default=selected_ladder_sections or list(LADDER_STEPS),
+        key=f"sc_ladder_sec_{position}",
     )
 
     st.markdown("#### C. HR Analytics & People Analytics Selections: KPIs, Methods, Charts, Graphs & Matrices")
@@ -2829,26 +2710,6 @@ if view == VIEW_SCOPE:
         )
     else:
         st.info("No analytics methods, KPIs, charts, or matrices ticked yet—use the buttons above or tick items in any category.")
-
-    _live_ladder_df = build_ladder_tool_breakdown(
-        selected_methods=selected_methods,
-        selected_items={},
-        active_tools=proposal_stack_sections,
-        active_steps=proposal_ladder_sections,
-    )
-    if not _live_ladder_df.empty:
-        st.markdown("##### Live Analytics Ladder Update (Descriptive · Diagnostic · Predictive · Prescriptive)")
-        show_df(_live_ladder_df)
-
-    _live_ladder_df = build_ladder_tool_breakdown(
-        selected_methods=selected_methods,
-        selected_items={},
-        active_tools=proposal_stack_sections,
-        active_steps=proposal_ladder_sections,
-    )
-    if not _live_ladder_df.empty:
-        st.markdown("##### Live Analytics Ladder Update (Descriptive · Diagnostic · Predictive · Prescriptive)")
-        show_df(_live_ladder_df)
 
     st.markdown("#### D. Investment, Value Case & Terms")
     f1, f2, f3 = st.columns(3)
@@ -3131,20 +2992,3 @@ st.markdown(
     f'<a href="{SITE_URL}" style="color:#67E8F9;">marec.site</a></div>',
     unsafe_allow_html=True,
 )
-
-    if "_live_ladder_df" in locals() and _live_ladder_df is not None:
-        st.download_button(
-            "Download Printable Proposal (HTML / Print)",
-            data=build_printable_proposal_html(
-                client_org=locals().get("client_org", ""),
-                offer_name=locals().get("offer_name", ""),
-                decision_text=locals().get("decision_text", ""),
-                tools_list=locals().get("proposal_stack_sections", ["Power BI", "Python", "R Programming", "Tableau"]),
-                steps_list=locals().get("proposal_ladder_sections", ["Descriptive", "Diagnostic", "Predictive", "Prescriptive"]),
-                methods_list=locals().get("selected_methods", []),
-                ladder_df=_live_ladder_df,
-            ),
-            file_name="MAREC_Scope_and_Proposal_Printable.html",
-            mime="text/html",
-            key="dl_printable_proposal_html",
-        )
