@@ -1504,6 +1504,20 @@ def generate_proposal_pdf_bytes(
     pdf.kv_row("Analytics steps covered", ", ".join(covered) or "To be defined")
     if selected_methods:
         pdf.kv_row("KPIs, methods, charts & matrices", ", ".join(selected_methods))
+    _pdf_ladder_df = build_ladder_tool_breakdown(
+        selected_methods=selected_methods or [],
+        selected_items={r["WBS"].split(".")[0]: [x for x in r["Included work"].split("\n") if x] for r in rows},
+        active_tools=tools or CORE_STACK_TOOLS,
+        active_steps=covered or list(LADDER_STEPS),
+    )
+    if not _pdf_ladder_df.empty:
+        table(
+            [["Analytics step", "Selected methods / KPIs", "Tools & role"]] + [
+                [str(r["Analytics Step"]), str(r["Selected Methods / KPIs"]), str(r["Tool Execution"])]
+                for r in _pdf_ladder_df.to_dict("records")
+            ],
+            (32, 62, 70),
+        )
     if tools:
         pdf.kv_row("Tools", ", ".join(tools))
     pdf.kv_row("Final deliverable", str(offer["deliverable"]))
@@ -2240,9 +2254,7 @@ else:
 raw_table_df = sources_map[selected_table]
 
 st.markdown("### Step 2 · What do you want to do?")
-for _k in list(st.session_state.keys()):
-    if str(_k).startswith(("chk_", "cust_", "mth_")):
-        st.session_state[_k] = st.session_state[_k]
+
 
 view = st.radio(
     "Choose a task",
@@ -2717,18 +2729,29 @@ if view == VIEW_SCOPE:
     exclusions_note = st.text_input("Custom scope exclusions or assumptions (optional)", key="sc_excl", placeholder="e.g. Multi-property rollout beyond Las Vegas is Phase 2")
 
     st.markdown("#### B. Platform & Analytics Step Sections (Power BI · Python · R Programming · Tableau × 5 Phases & 4 Analytics Steps)")
+    _safe_default_stack = [t for t in (selected_stack_sections or CORE_STACK_TOOLS) if t in CORE_STACK_TOOLS] or list(CORE_STACK_TOOLS)
+    _safe_default_ladder = [s for s in (selected_ladder_sections or list(LADDER_STEPS)) if s in LADDER_STEPS] or list(LADDER_STEPS)
+    _stack_key = f"sc_stack_sec_{position}"
+    _ladder_key = f"sc_ladder_sec_{position}"
+    if _stack_key not in st.session_state:
+        st.session_state[_stack_key] = _safe_default_stack
+    else:
+        st.session_state[_stack_key] = [t for t in st.session_state[_stack_key] if t in CORE_STACK_TOOLS]
+    if _ladder_key not in st.session_state:
+        st.session_state[_ladder_key] = _safe_default_ladder
+    else:
+        st.session_state[_ladder_key] = [s for s in st.session_state[_ladder_key] if s in LADDER_STEPS]
+
     sec_c1, sec_c2 = st.columns(2)
     proposal_stack_sections = sec_c1.multiselect(
         "Platform sections to include in scope & proposal:",
         options=CORE_STACK_TOOLS,
-        default=selected_stack_sections or CORE_STACK_TOOLS,
-        key=f"sc_stack_sec_{position}",
+        key=_stack_key,
     )
     proposal_ladder_sections = sec_c2.multiselect(
         "4 Analytics steps to emphasize across the 5 phases:",
         options=list(LADDER_STEPS),
-        default=selected_ladder_sections or list(LADDER_STEPS),
-        key=f"sc_ladder_sec_{position}",
+        key=_ladder_key,
     )
 
     st.markdown("#### C. HR Analytics & People Analytics Selections: KPIs, Methods, Charts, Graphs & Matrices")
@@ -2792,6 +2815,16 @@ if view == VIEW_SCOPE:
         )
     else:
         st.info("No analytics methods, KPIs, charts, or matrices ticked yet—use the buttons above or tick items in any category.")
+
+    _live_ladder_df = build_ladder_tool_breakdown(
+        selected_methods=selected_methods,
+        selected_items={},
+        active_tools=proposal_stack_sections,
+        active_steps=proposal_ladder_sections,
+    )
+    if not _live_ladder_df.empty:
+        st.markdown("##### Live Analytics Ladder Update (Descriptive · Diagnostic · Predictive · Prescriptive)")
+        show_df(_live_ladder_df)
 
     st.markdown("#### D. Investment, Value Case & Terms")
     f1, f2, f3 = st.columns(3)
