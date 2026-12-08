@@ -577,7 +577,7 @@ DATA_SOURCES: List[str] = [
 
 HOW_TO_STEPS: List[str] = [
     "**Add your data.** Drag in an Excel, CSV or PDF export (payroll, timekeeping, schedules, HRIS). No file? Sample data is already loaded so you can try everything.",
-    "**Filter or pick your stack & task.** Use the **Power BI · Python · R Programming · Tableau** tool section filter or pick any task: clean & mask data, check an AI tool, run a 5-phase + 4-step diagnostic, check AI safety, build a full Scope of Engagement & Proposal, or view developer code.",
+    "**Pick your task.** Choose one: clean & mask data, check an AI tool, run a 5-phase + 4-step diagnostic, check AI safety, build a full Scope of Engagement & Proposal (with its own platform and analytics step selectors), or view developer code.",
     "**Review the result.** Sensitive and private fields are masked while numeric values stay intact (0% noise by default). Only open “optional” boxes if you want custom rules or optional noise.",
     "**Export & download.** Download datasets as **Excel (`.xlsx`)**, and download validation reports, 5-phase + 4-step diagnostics, checklists, and Scope of Engagement & Proposal plans (with WBS, Gantt chart, terms & signature block) as **PDF**.",
     "**Public AI tip.** Use the Masked Data copy (sensitive/private data masked, numbers preserved) for public AI chat boxes, and keep unmasked real data local/restricted.",
@@ -2051,19 +2051,6 @@ def build_five_phase_execution_pack(
 # ---------------------------------------------------------------------------
 with st.sidebar:
     st.header("🦜 Marec Insights Studio")
-    st.subheader("🛠️ Tool & Analytics Sections")
-    selected_stack_sections = st.multiselect(
-        "Highlight / filter by platform:",
-        options=CORE_STACK_TOOLS,
-        default=CORE_STACK_TOOLS,
-        key="sidebar_stack_filter",
-    )
-    selected_ladder_sections = st.multiselect(
-        "Highlight / filter by analytics step:",
-        options=list(LADDER_STEPS),
-        default=list(LADDER_STEPS),
-        key="sidebar_ladder_filter",
-    )
     with st.expander("⚙️ Advanced settings (optional)", expanded=False):
         noise_pct = st.slider("Optional numeric noise on masked copy (%)", min_value=0, max_value=50, value=0, step=1)
         sql_prefix = st.text_input("SQL table prefix", value="safe_table_")
@@ -2159,7 +2146,7 @@ raw_table_df = sources_map[selected_table]
 
 st.markdown("### Step 2 · What do you want to do?")
 for _k in list(st.session_state.keys()):
-    if str(_k).startswith(("chk_", "cust_", "mth_")):
+    if str(_k).startswith(("chk_", "cust_", "mth_", "sc_", "sg_", "vq_", "vendor_")) and _k not in ("sc_sign", "sc_pass"):
         st.session_state[_k] = st.session_state[_k]
 
 view = st.radio(
@@ -2507,14 +2494,8 @@ if view == VIEW_DIAG:
         st.markdown("#### 5-Phase × 4-Step Analytics Matrix (Power BI, Python, R Programming, Tableau)")
         show_df(exec_pack["blueprint_df"])
         for p in ENGAGEMENT_PHASES:
-            if selected_ladder_sections and not any(step.lower() in p["analytics"].lower() for step in selected_ladder_sections):
-                continue
-            if selected_stack_sections and not any(tool.lower() in p["tools"].lower() for tool in selected_stack_sections):
-                continue
             tool_breakdown = " · ".join(
-                f"<strong>{t}:</strong> {p['tool_playbooks'][t]}"
-                for t in CORE_STACK_TOOLS
-                if not selected_stack_sections or t in selected_stack_sections
+                f"<strong>{t}:</strong> {p['tool_playbooks'][t]}" for t in CORE_STACK_TOOLS
             )
             st.markdown(
                 html_block(
@@ -2582,8 +2563,10 @@ if view == VIEW_SAFETY:
             ok = st.checkbox(f"**{i + 1}.** {q}", key=f"vq_{i}")
             vendor_checks.append((q, ok))
 
-    vendor_name = st.text_input("Vendor / tool being reviewed", value="", key="vendor_name")
-    vendor_notes = st.text_area("Vendor answers and evidence (kept only in this session)", value="", key="vendor_notes", height=110)
+    st.session_state.setdefault("vendor_name", "")
+    vendor_name = st.text_input("Vendor / tool being reviewed", key="vendor_name")
+    st.session_state.setdefault("vendor_notes", "")
+    vendor_notes = st.text_area("Vendor answers and evidence (kept only in this session)", key="vendor_notes", height=110)
 
     total = len(safeguard_checks) + len(vendor_checks)
     done = sum(1 for _, ok in safeguard_checks + vendor_checks if ok)
@@ -2616,8 +2599,10 @@ if view == VIEW_SCOPE:
     client_title = sc3.text_input("Client signer title", key="sc_title")
     sc4, sc5, sc6 = st.columns(3)
     client_type = sc4.selectbox("Organization type", ORG_TYPES, key="sc_type")
-    kickoff_date = sc5.date_input("Project start date", value=date.today() + timedelta(days=14), key="sc_start_date")
-    valid_days = sc6.number_input("Proposal valid for (days)", 7, 90, 30, key="sc_valid")
+    st.session_state.setdefault("sc_start_date", date.today() + timedelta(days=14))
+    kickoff_date = sc5.date_input("Project start date", key="sc_start_date")
+    st.session_state.setdefault("sc_valid", 30)
+    valid_days = sc6.number_input("Proposal valid for (days)", 7, 90, key="sc_valid")
 
     offer_choice = st.selectbox("Offer", [str(o["name"]) for o in OFFERS], key="sc_offer")
     offer = next(o for o in OFFERS if o["name"] == offer_choice)
@@ -2631,21 +2616,22 @@ if view == VIEW_SCOPE:
     sc7, sc8 = st.columns(2)
     decision_text = sc7.text_input("Decision this scope supports", key="sc_decision", placeholder="e.g. Go live with automated banquet scheduling?")
     tool_text = sc8.text_input("Tool or system in scope (if any)", key="sc_tool")
-    data_choice = st.multiselect("Data sources the client will provide", DATA_SOURCES, default=["HRIS", "Payroll", "Timekeeping"], key="sc_data")
+    st.session_state.setdefault("sc_data", ["HRIS", "Payroll", "Timekeeping"])
+    data_choice = st.multiselect("Data sources the client will provide", DATA_SOURCES, key="sc_data")
     exclusions_note = st.text_input("Custom scope exclusions or assumptions (optional)", key="sc_excl", placeholder="e.g. Multi-property rollout beyond Las Vegas is Phase 2")
 
     st.markdown("#### B. Platform & Analytics Step Sections (Power BI · Python · R Programming · Tableau × 5 Phases & 4 Analytics Steps)")
     sec_c1, sec_c2 = st.columns(2)
+    st.session_state.setdefault(f"sc_stack_sec_{position}", list(CORE_STACK_TOOLS))
     proposal_stack_sections = sec_c1.multiselect(
         "Platform sections to include in scope & proposal:",
         options=CORE_STACK_TOOLS,
-        default=selected_stack_sections or CORE_STACK_TOOLS,
         key=f"sc_stack_sec_{position}",
     )
+    st.session_state.setdefault(f"sc_ladder_sec_{position}", list(LADDER_STEPS))
     proposal_ladder_sections = sec_c2.multiselect(
         "4 Analytics steps to emphasize across the 5 phases:",
         options=list(LADDER_STEPS),
-        default=selected_ladder_sections or list(LADDER_STEPS),
         key=f"sc_ladder_sec_{position}",
     )
 
@@ -2658,17 +2644,17 @@ if view == VIEW_SCOPE:
 
     m_act1, m_act2, m_act3 = st.columns(3)
     with m_act1:
-        if st.button("⭐ Apply recommended for offer", key="mth_apply_rec"):
+        if st.button("⭐ Apply recommended for offer", key="btn_apply_rec"):
             for idx, (_, _, _, _, _, rec_offers) in enumerate(ANALYTICS_METHOD_CATALOG):
                 st.session_state[f"mth_{position}_{idx}"] = position in rec_offers
             st.rerun()
     with m_act2:
-        if st.button("☑️ Select all methods & outputs", key="mth_select_all"):
+        if st.button("☑️ Select all methods & outputs", key="btn_select_all"):
             for idx in range(len(ANALYTICS_METHOD_CATALOG)):
                 st.session_state[f"mth_{position}_{idx}"] = True
             st.rerun()
     with m_act3:
-        if st.button("⬜ Clear all selections", key="mth_clear_all"):
+        if st.button("⬜ Clear all selections", key="btn_clear_all"):
             for idx in range(len(ANALYTICS_METHOD_CATALOG)):
                 st.session_state[f"mth_{position}_{idx}"] = False
             st.rerun()
@@ -2693,9 +2679,9 @@ if view == VIEW_SCOPE:
                     if st.checkbox(f"{star}**{m_name}** — _{m_desc}_ `[{meta_tag}]`", key=m_key):
                         selected_methods.append(m_name)
 
+    st.session_state.setdefault(f"mth_custom_{position}", "")
     custom_methods_raw = st.text_input(
         "Custom KPIs, statistical methods, charts or matrices to include (comma-separated, optional)",
-        value="",
         placeholder="e.g. Normal Q-Q Plot, Monte Carlo 10,000-run Labor Cost Simulation, Shift Fairness Matrix",
         key=f"mth_custom_{position}",
     )
@@ -2713,15 +2699,20 @@ if view == VIEW_SCOPE:
 
     st.markdown("#### D. Investment, Value Case & Terms")
     f1, f2, f3 = st.columns(3)
-    fee_amount = f1.number_input("Professional fee (USD)", min_value=0, value=0, step=500, key="sc_fee")
-    payment_terms = f2.text_input("Payment terms", value="50% on signature, 50% on delivery of the final readout. Invoices due in 15 days.", key="sc_pay")
-    notice_days = f3.number_input("Termination notice (days)", 0, 60, 14, key="sc_notice")
+    st.session_state.setdefault("sc_fee", 0)
+    fee_amount = f1.number_input("Professional fee (USD)", min_value=0, step=500, key="sc_fee")
+    st.session_state.setdefault("sc_pay", "50% on signature, 50% on delivery of the final readout. Invoices due in 15 days.")
+    payment_terms = f2.text_input("Payment terms", key="sc_pay")
+    st.session_state.setdefault("sc_notice", 14)
+    notice_days = f3.number_input("Termination notice (days)", 0, 60, key="sc_notice")
     fee_note = st.text_input("Fee note (optional)", key="sc_fee_note", placeholder="e.g. Travel billed at cost with prior approval")
 
     with st.expander("💰 Value case: what overtime or labor reduction could be worth (optional)"):
         v1, v2 = st.columns(2)
-        ot_spend = v1.number_input("Client's annual overtime or target labor spend (USD)", min_value=0, value=0, step=10000, key="sc_ot")
-        ot_cut = v2.slider("Target reduction (%)", 1, 30, 8, key="sc_otcut")
+        st.session_state.setdefault("sc_ot", 0)
+        ot_spend = v1.number_input("Client's annual overtime or target labor spend (USD)", min_value=0, step=10000, key="sc_ot")
+        st.session_state.setdefault("sc_otcut", 8)
+        ot_cut = v2.slider("Target reduction (%)", 1, 30, key="sc_otcut")
         value_note = ""
         if ot_spend:
             saving = ot_spend * ot_cut / 100
@@ -2780,10 +2771,10 @@ if view == VIEW_SCOPE:
         st.warning("Forecasting and optimization need enough clean history and usually more time. Check the schedule and fee.")
     if empty:
         st.warning(f"Phase {', '.join(empty)} has nothing ticked.")
+    st.session_state.setdefault("sc_tools", list(proposal_stack_sections or CORE_STACK_TOOLS))
     tools_choice = st.multiselect(
         "Platform & analytics tools to name in the proposal (optional)",
         PROPOSAL_TOOLS,
-        default=proposal_stack_sections or CORE_STACK_TOOLS,
         key="sc_tools",
     )
 
