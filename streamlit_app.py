@@ -85,14 +85,23 @@ def _logo_resized(max_px: int) -> Optional[bytes]:
         from PIL import ImageOps
         img = Image.open(io.BytesIO(raw)).convert("RGBA")
         w, h = img.size
-        # Tight focus around the parrot mark
-        crop_box = (int(w * 0.41), int(h * 0.39), int(w * 0.59), int(h * 0.61))
+        # Tight focus on the parrot icon only (avoids 'IN' text on the right)
+        crop_box = (int(w * 0.455), int(h * 0.42), int(w * 0.545), int(h * 0.58))
         parrot = img.crop(crop_box)
-        # Trim any transparent/near-black border around the parrot so it fills the circle
-        alpha = parrot.getchannel("A")
-        bbox = alpha.getbbox()
-        if bbox:
-            parrot = parrot.crop(bbox)
+        rgb = np.asarray(parrot.convert("RGB"), dtype=np.int16)
+        # Keep pixels that are not dark background and not flat white text
+        not_dark = (rgb[:, :, 0] > 45) | (rgb[:, :, 1] > 45) | (rgb[:, :, 2] > 45)
+        max_c = rgb.max(axis=2)
+        min_c = rgb.min(axis=2)
+        colored_or_mid = not_dark & ~((max_c > 225) & (min_c > 215))
+        ys, xs = np.where(colored_or_mid)
+        if len(xs) > 0 and len(ys) > 0:
+            pad = 2
+            x0 = max(0, int(xs.min()) - pad)
+            y0 = max(0, int(ys.min()) - pad)
+            x1 = min(parrot.width, int(xs.max()) + 1 + pad)
+            y1 = min(parrot.height, int(ys.max()) + 1 + pad)
+            parrot = parrot.crop((x0, y0, x1, y1))
         filled = ImageOps.fit(parrot, (max_px, max_px), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
         buf = io.BytesIO()
         filled.save(buf, format="PNG")
