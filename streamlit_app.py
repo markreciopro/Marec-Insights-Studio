@@ -1518,6 +1518,20 @@ def generate_proposal_pdf_bytes(
             ],
             (32, 62, 70),
         )
+    _pdf_ladder_df = build_ladder_tool_breakdown(
+        selected_methods=selected_methods or [],
+        selected_items={r["WBS"].split(".")[0]: [x for x in r["Included work"].split("\n") if x] for r in rows},
+        active_tools=tools or CORE_STACK_TOOLS,
+        active_steps=covered or list(LADDER_STEPS),
+    )
+    if not _pdf_ladder_df.empty:
+        table(
+            [["Analytics step", "Selected methods / KPIs", "Tools & role"]] + [
+                [str(r["Analytics Step"]), str(r["Selected Methods / KPIs"]), str(r["Tool Execution"])]
+                for r in _pdf_ladder_df.to_dict("records")
+            ],
+            (32, 62, 70),
+        )
     if tools:
         pdf.kv_row("Tools", ", ".join(tools))
     pdf.kv_row("Final deliverable", str(offer["deliverable"]))
@@ -2815,6 +2829,16 @@ if view == VIEW_SCOPE:
         )
     else:
         st.info("No analytics methods, KPIs, charts, or matrices ticked yet—use the buttons above or tick items in any category.")
+
+    _live_ladder_df = build_ladder_tool_breakdown(
+        selected_methods=selected_methods,
+        selected_items={},
+        active_tools=proposal_stack_sections,
+        active_steps=proposal_ladder_sections,
+    )
+    if not _live_ladder_df.empty:
+        st.markdown("##### Live Analytics Ladder Update (Descriptive · Diagnostic · Predictive · Prescriptive)")
+        show_df(_live_ladder_df)
 
     _live_ladder_df = build_ladder_tool_breakdown(
         selected_methods=selected_methods,
