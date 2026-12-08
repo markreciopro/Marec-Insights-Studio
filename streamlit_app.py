@@ -83,9 +83,16 @@ def _logo_resized(max_px: int) -> Optional[bytes]:
         return raw
     try:
         img = Image.open(io.BytesIO(raw)).convert("RGBA")
-        img.thumbnail((max_px, max_px))
+        w, h = img.size
+        # Crop to the central parrot icon area so only the parrot is shown
+        crop_box = (int(w * 0.36), int(h * 0.34), int(w * 0.64), int(h * 0.66))
+        cropped = img.crop(crop_box)
+        side = max(cropped.size)
+        square = Image.new("RGBA", (side, side), (9, 21, 46, 255))
+        square.paste(cropped, ((side - cropped.width) // 2, (side - cropped.height) // 2), cropped)
+        square.thumbnail((max_px, max_px))
         buf = io.BytesIO()
-        img.save(buf, format="PNG")
+        square.save(buf, format="PNG")
         return buf.getvalue()
     except Exception:
         return raw
@@ -137,8 +144,10 @@ st.markdown(
     border: 1px solid #1E3A6E; border-radius: 14px;
     padding: 1.2rem 1.6rem; margin-bottom: 1rem;
 }
-.hero-logo { width: 118px; height: 118px; border-radius: 50%; flex-shrink: 0;
-    box-shadow: 0 0 28px rgba(34, 211, 238, 0.25); }
+.hero-brand-col { display: flex; flex-direction: column; align-items: center; gap: 0.45rem; flex-shrink: 0; }
+.hero-logo { width: 118px; height: 118px; border-radius: 50%; object-fit: cover; flex-shrink: 0;
+    border: 2px solid #22D3EE; box-shadow: 0 0 28px rgba(34, 211, 238, 0.25); }
+.hero-logo-caption { color: #F8FAFC; font-size: 0.92rem; font-weight: 700; letter-spacing: 0.03em; text-align: center; }
 .marec-kicker { color: #22D3EE; font-family: monospace; font-size: 0.85rem;
     font-weight: 700; letter-spacing: 0.04em; margin-bottom: 0.3rem; }
 .marec-title { color: #F8FAFC; font-size: 1.75rem; font-weight: 800; line-height: 1.2; margin: 0 0 0.4rem 0; }
@@ -2102,7 +2111,14 @@ with st.sidebar:
 # Hero banner
 # ---------------------------------------------------------------------------
 _logo_uri = logo_data_uri(260)
-_logo_html = f'<img class="hero-logo" src="{_logo_uri}" alt="MAREC Insights parrot logo"/>' if _logo_uri else ""
+_logo_html = (
+    f'<div class="hero-brand-col">'
+    f'<img class="hero-logo" src="{_logo_uri}" alt="Marec Insights parrot"/>'
+    f'<div class="hero-logo-caption">Marec Insights</div>'
+    f'</div>'
+    if _logo_uri
+    else '<div class="hero-brand-col"><div class="hero-logo-caption">Marec Insights</div></div>'
+)
 st.markdown(
     html_block(
         f"""
