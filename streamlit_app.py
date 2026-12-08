@@ -1045,6 +1045,38 @@ PHASE_CHECKLIST: Dict[str, List[Tuple[str, str, Tuple[int, ...]]]] = {
     ],
 }
 
+# Comprehensive People Analytics & HR Analytics catalog for proposal selection:
+# Tuple structure: (category, method_name, brief_description, recommended_offer_indices)
+ANALYTICS_METHOD_CATALOG: List[Tuple[str, str, str, Tuple[int, ...]]] = [
+    # HR & Workforce KPIs
+    ("HR & Workforce KPIs", "Turnover & Retention Rate KPIs", "Voluntary/involuntary turnover, tenure cohorts, and regrettable attrition rates", (1, 2)),
+    ("HR & Workforce KPIs", "Overtime & Labor Cost % KPIs", "Overtime hours share, labor cost per occupied room/guest/shift, and premium pay tracking", (0, 1, 2)),
+    ("HR & Workforce KPIs", "Absenteeism, Call-Out & Fill-Rate KPIs", "Unscheduled absences, shift fill rates, open requisition time-to-fill, and span of control", (0, 1, 2)),
+    ("HR & Workforce KPIs", "Productivity & Revenue-per-Labor KPIs", "Hours per cover/room/unit, revenue per labor hour, and schedule adherence metrics", (1, 2)),
+
+    # People Analytics & Statistical Methods
+    ("People Analytics & Statistics", "Normal Distribution, Z-Score & Bell-Curve Modeling", "Mean, standard deviation, empirical rule (68-95-99.7%), Z-scores, and outlier detection", (0, 1, 2)),
+    ("People Analytics & Statistics", "Monte Carlo Simulation & Risk Bounds", "Stochastic multi-trial simulation (P10/P50/P90) for demand, overtime, and budget risk", (1, 2)),
+    ("People Analytics & Statistics", "Hypothesis Testing, A/B & Significance Tests", "t-tests, ANOVA, chi-square, and confidence intervals to separate true drivers from noise", (1,)),
+    ("People Analytics & Statistics", "Regression, Driver & Root-Cause Analysis", "Linear/logistic regression, correlation drivers, and cohort/segment root-cause decomposition", (1, 2)),
+    ("People Analytics & Statistics", "Survival, Attrition & Drift Analysis", "Tenure survival curves, flight-risk indicators, and model/metric drift monitoring", (1, 2)),
+    ("People Analytics & Statistics", "Workforce Fairness & Parity Audits", "Adverse-impact ratios, cross-group error parity, and scheduling equity checks", (0, 1, 2)),
+
+    # Charts & Graphs
+    ("Charts & Graphs", "Trend Lines, Run Charts & Time-Series Forecasts", "Multi-period actual vs. forecast trajectories, seasonality, and rolling averages", (0, 1, 2)),
+    ("Charts & Graphs", "Normal Distribution Bell Curves & Histograms", "Probability density/histogram curves with mean, +/-1/2/3 sigma bands, and tail risk shading", (0, 1, 2)),
+    ("Charts & Graphs", "Monte Carlo Fan / Percentile Charts", "Simulated outcome distributions showing P10-P90 confidence bands and probability of overrun", (1, 2)),
+    ("Charts & Graphs", "Variance Bridges (Waterfall) & Pareto Charts", "Step-by-step variance bridges and 80/20 Pareto charts isolating top cost/error drivers", (0, 1, 2)),
+    ("Charts & Graphs", "Box/Violin Plots, Heatmaps & Funnel/Cohort Charts", "Spread comparisons across shifts/departments, intensity heatmaps, and hiring/retention cohorts", (1, 2)),
+
+    # Matrices & Strategy Frameworks
+    ("Matrices & Strategy Frameworks", "BCG Growth-Share / Volume-Value Matrix", "Segment classification across volume/share and performance/margin (Stars, Cash Cows, Question Marks, Dogs)", (1, 2)),
+    ("Matrices & Strategy Frameworks", "RICE Prioritization Matrix", "Option scoring by Reach, Impact, Confidence, and Effort to sequence initiatives", (1,)),
+    ("Matrices & Strategy Frameworks", "2x2 Impact / Feasibility & Risk-Likelihood Matrix", "Prioritization grids for quick wins, strategic bets, and operational/compliance risks", (1, 2)),
+    ("Matrices & Strategy Frameworks", "VRIN Capability & Blue Ocean (ERRC) Matrix", "Competitive advantage assessment and Eliminate-Reduce-Raise-Create service redesign", (1,)),
+    ("Matrices & Strategy Frameworks", "SWOT, PESTEL & Porter's Five Forces Matrices", "Internal capability and external macro/market environment structured matrices", (1, 2)),
+]
+
 LADDER_STEPS: Tuple[str, ...] = ("Descriptive", "Diagnostic", "Predictive", "Prescriptive")
 ITEM_STEP: Dict[str, str] = {
     **dict.fromkeys(["Audit the data and set the baseline", "Reconcile payroll, scheduling and HRIS data",
@@ -1089,17 +1121,26 @@ def parse_added_items(text: str) -> Tuple[Dict[str, List[str]], List[str]]:
     return items, skipped
 
 
-def build_ai_prompt(offer: Dict[str, object], org_type: str, decision: str, tool: str,
-                    data_choice: List[str], selected: Dict[str, List[str]]) -> str:
+def build_ai_prompt(
+    offer: Dict[str, object],
+    org_type: str,
+    decision: str,
+    tool: str,
+    data_choice: List[str],
+    selected: Dict[str, List[str]],
+    selected_methods: Optional[List[str]] = None,
+) -> str:
     current = "\n".join(
         f"Phase {p['phase_num']} ({p['title']}): {'; '.join(selected[p['phase_num']]) or 'nothing yet'}"
         for p in ENGAGEMENT_PHASES
     )
+    methods_line = ", ".join(selected_methods) if selected_methods else "none selected yet"
     return (
         "You are helping a hospitality workforce consultant scope a client proposal.\n"
         f"Offer: {offer['name']}\nClient type: {org_type}\n"
         f"Decision supported: {decision or 'not yet defined'}\nTool in scope: {tool or 'none'}\n"
-        f"Data available: {', '.join(data_choice) or 'not yet confirmed'}\n\n"
+        f"Data available: {', '.join(data_choice) or 'not yet confirmed'}\n"
+        f"Selected analytics methods/KPIs/charts/matrices: {methods_line}\n\n"
         f"Current scope:\n{current}\n\n"
         "Suggest up to one more work item per phase, only where it clearly helps this decision and fits the offer. "
         "Use plain words, under 12 words each. Reply with lines only, in the form '2: item'."
@@ -1113,18 +1154,20 @@ def build_marec_wbs_and_schedule(
     data_choice: List[str],
     start_date: Optional[date] = None,
     selected: Optional[Dict[str, List[str]]] = None,
+    selected_methods: Optional[List[str]] = None,
 ) -> Tuple[pd.DataFrame, pd.DataFrame]:
     """Returns (wbs_df, gantt_df). Both come from one calendar-day schedule so they always agree."""
     total_days = int(offer.get("duration_days", int(offer.get("duration_weeks", 4)) * 7))
     anchor = start_date or date.today()
     data_txt = ", ".join(data_choice) if data_choice else "client exports"
     tool_txt = tool_text or "the target workflow"
+    methods_txt = ", ".join(selected_methods[:4]) if selected_methods else "selected analytics methods"
 
     plan = [
         ("Consulting + People Analytics", 0.15, f"Agreed scope for: {decision_text or offer['name']}"),
         ("HR Analytics + Consulting", 0.25, f"Current-state summary from {data_txt}"),
-        ("People Analytics", 0.25, f"Findings for {tool_txt}"),
-        ("Management Consulting", 0.20, "Recommendations for leadership decision"),
+        ("People Analytics", 0.25, f"Findings & models ({methods_txt}) for {tool_txt}"),
+        ("Management Consulting", 0.20, "Recommendations, matrices & decision plan"),
         ("Founder + Named Reviewer", 0.15, str(offer["deliverable"])),
     ]
 
@@ -1288,6 +1331,7 @@ def generate_proposal_pdf_bytes(
     gantt_png: bytes,
     signature_png: Optional[bytes],
     tools: Optional[List[str]] = None,
+    selected_methods: Optional[List[str]] = None,
 ) -> Optional[bytes]:
     if FPDF is None:
         return None
@@ -1326,6 +1370,8 @@ def generate_proposal_pdf_bytes(
     pdf.kv_row("Decision supported", decision_text or "To be confirmed at kickoff")
     pdf.kv_row("Tool / system", tool_text or "Not applicable")
     pdf.kv_row("Data to be provided", ", ".join(data_choice) if data_choice else "To be confirmed")
+    if selected_methods:
+        pdf.kv_row("Selected methods & outputs", ", ".join(selected_methods))
     pdf.ln(2)
 
     heading("2. Our 5-Phase Approach", need=75)
@@ -1338,6 +1384,8 @@ def generate_proposal_pdf_bytes(
     ], (36, 28, 100))
     covered = steps_for([x for r in rows for x in r["Included work"].split("\n")])
     pdf.kv_row("Analytics steps covered", ", ".join(covered) or "To be defined")
+    if selected_methods:
+        pdf.kv_row("KPIs, methods, charts & matrices", ", ".join(selected_methods))
     if tools:
         pdf.kv_row("Tools", ", ".join(tools))
     pdf.kv_row("Final deliverable", str(offer["deliverable"]))
@@ -2028,7 +2076,7 @@ raw_table_df = sources_map[selected_table]
 
 st.markdown("### Step 2 · What do you want to do?")
 for _k in list(st.session_state.keys()):
-    if str(_k).startswith(("chk_", "cust_")):
+    if str(_k).startswith(("chk_", "cust_", "mth_")):
         st.session_state[_k] = st.session_state[_k]
 
 view = st.radio(
@@ -2462,10 +2510,10 @@ if view == VIEW_SAFETY:
 
 
 # ---------------------------------------------------------------------------
-# Tab 5: scoping + WBS + Gantt chart + one-click PDF & PNG downloads
+# Tab 5: scoping + People & HR Analytics selections + WBS + Gantt + PDF & PNG
 # ---------------------------------------------------------------------------
 if view == VIEW_SCOPE:
-    st.info("**What to do:** fill in the client and fee, review the WBS and Gantt chart, then download the **proposal PDF** and send it for signature.")
+    st.info("**What to do:** fill in the client and fee, pick the People & HR Analytics methods, KPIs, charts, and matrices you want in scope, review the WBS and Gantt chart, then download the **proposal PDF**.")
     st.markdown("### Scope of Engagement & Client Proposal")
 
     sc1, sc2, sc3 = st.columns(3)
@@ -2479,10 +2527,68 @@ if view == VIEW_SCOPE:
 
     offer_choice = st.selectbox("Offer", [str(o["name"]) for o in OFFERS], key="sc_offer")
     offer = next(o for o in OFFERS if o["name"] == offer_choice)
+    position = [str(o["name"]) for o in OFFERS].index(offer_choice)
+
     sc7, sc8 = st.columns(2)
     decision_text = sc7.text_input("Decision this work supports", key="sc_decision", placeholder="e.g. Go live with automated banquet scheduling?")
     tool_text = sc8.text_input("Tool or system in scope (if any)", key="sc_tool")
     data_choice = st.multiselect("Data the client will provide", DATA_SOURCES, default=["Payroll", "Timekeeping"], key="sc_data")
+
+    st.markdown("#### People & HR Analytics selections: KPIs, methods, charts, graphs & matrices")
+    st.caption(
+        "⭐ = recommended for this offer (pre-selected). Choose any People Analytics or HR Analytics methods—including "
+        "Monte Carlo simulation, Normal Distribution / Z-score modeling, KPIs, charts/graphs, and matrices—to include in the proposal."
+    )
+
+    m_act1, m_act2, m_act3 = st.columns(3)
+    with m_act1:
+        if st.button("⭐ Apply recommended for offer", key="mth_apply_rec"):
+            for idx, (_, _, _, rec_offers) in enumerate(ANALYTICS_METHOD_CATALOG):
+                st.session_state[f"mth_{position}_{idx}"] = position in rec_offers
+            st.rerun()
+    with m_act2:
+        if st.button("☑️ Select all methods & outputs", key="mth_select_all"):
+            for idx in range(len(ANALYTICS_METHOD_CATALOG)):
+                st.session_state[f"mth_{position}_{idx}"] = True
+            st.rerun()
+    with m_act3:
+        if st.button("⬜ Clear all selections", key="mth_clear_all"):
+            for idx in range(len(ANALYTICS_METHOD_CATALOG)):
+                st.session_state[f"mth_{position}_{idx}"] = False
+            st.rerun()
+
+    selected_methods: List[str] = []
+    categories = ["HR & Workforce KPIs", "People Analytics & Statistics", "Charts & Graphs", "Matrices & Strategy Frameworks"]
+    cat_cols_ui = st.columns(2)
+    for c_idx, cat_name in enumerate(categories):
+        with cat_cols_ui[c_idx % 2]:
+            with st.expander(f"📌 {cat_name}", expanded=True):
+                for idx, (m_cat, m_name, m_desc, rec_offers) in enumerate(ANALYTICS_METHOD_CATALOG):
+                    if m_cat != cat_name:
+                        continue
+                    m_key = f"mth_{position}_{idx}"
+                    st.session_state.setdefault(m_key, position in rec_offers)
+                    star = "⭐ " if position in rec_offers else ""
+                    if st.checkbox(f"{star}**{m_name}** — _{m_desc}_", key=m_key):
+                        selected_methods.append(m_name)
+
+    custom_methods_raw = st.text_input(
+        "Custom KPIs, statistical methods, charts or matrices to include (comma-separated, optional)",
+        value="",
+        placeholder="e.g. Normal Q-Q Plot, Monte Carlo 10,000-run Labor Cost Simulation, Shift Fairness Matrix",
+        key=f"mth_custom_{position}",
+    )
+    if custom_methods_raw.strip():
+        for extra_m in [x.strip() for x in custom_methods_raw.split(",") if x.strip()]:
+            if extra_m not in selected_methods:
+                selected_methods.append(extra_m)
+
+    if selected_methods:
+        st.markdown(
+            f"**Selected for proposal ({len(selected_methods)}):** " + " · ".join(f"`{m}`" for m in selected_methods)
+        )
+    else:
+        st.info("No analytics methods, KPIs, charts, or matrices ticked yet—use the buttons above or tick items in any category.")
 
     st.markdown("#### Fee & terms")
     f1, f2, f3 = st.columns(3)
@@ -2506,7 +2612,6 @@ if view == VIEW_SCOPE:
 
     st.markdown("#### 5-Phase checklist: tick what goes into the proposal")
     st.caption("⭐ = recommended for this offer (already ticked). Only ticked and added items appear in the proposal.")
-    position = [str(o["name"]) for o in OFFERS].index(offer_choice)
     if st.button("↺ Reset to recommended", key="reset_checklist"):
         for num, options in PHASE_CHECKLIST.items():
             for i, (_, _, rec) in enumerate(options):
@@ -2527,7 +2632,7 @@ if view == VIEW_SCOPE:
 
     with st.expander("🤖 AI recommendations (optional)"):
         st.markdown("**1.** Copy this prompt into your AI chat. It leaves out the client's name, but check the decision and tool text first.")
-        st.code(build_ai_prompt(offer, client_type, decision_text, tool_text, data_choice, selected), language="text")
+        st.code(build_ai_prompt(offer, client_type, decision_text, tool_text, data_choice, selected, selected_methods), language="text")
         st.markdown("**2.** Paste the suggestions you want to keep below, one per line, starting with the phase number.")
         added_text = st.text_area("Items to add", key=f"cust_{position}", placeholder="2: Review shift-bid and seniority rules")
     added, skipped = parse_added_items(added_text)
@@ -2539,7 +2644,9 @@ if view == VIEW_SCOPE:
     total_items = sum(len(v) for v in selected.values())
     limit = 12 if position == 0 else 16
     empty = [n for n, v in selected.items() if not v]
-    st.metric("Work items in this proposal", total_items)
+    m_sum1, m_sum2 = st.columns(2)
+    m_sum1.metric("Work items in this proposal", total_items)
+    m_sum2.metric("Selected analytics methods / outputs", len(selected_methods))
     if total_items > limit:
         st.warning(f"That is a lot to commit to for this offer. Consider keeping it to {limit} or fewer.")
     covered = steps_for([x for v in selected.values() for x in v])
@@ -2549,9 +2656,11 @@ if view == VIEW_SCOPE:
         st.warning("Forecasting and optimization need enough clean history and usually more time. Check the schedule and fee.")
     if empty:
         st.warning(f"Phase {', '.join(empty)} has nothing ticked.")
-    tools_choice = st.multiselect("Software to name in the proposal (optional)", PROPOSAL_TOOLS, default=["Power BI"], key="sc_tools")
+    tools_choice = st.multiselect("Software to name in the proposal (optional)", PROPOSAL_TOOLS, default=["Power BI", "Python"], key="sc_tools")
 
-    wbs_df, gantt_df = build_marec_wbs_and_schedule(offer, decision_text, tool_text, data_choice, kickoff_date, selected)
+    wbs_df, gantt_df = build_marec_wbs_and_schedule(
+        offer, decision_text, tool_text, data_choice, kickoff_date, selected, selected_methods
+    )
     wbs_png = build_wbs_png(offer_choice, wbs_df)
     gantt_png = build_gantt_png(gantt_df)
 
@@ -2604,6 +2713,7 @@ if view == VIEW_SCOPE:
         gantt_png=gantt_png,
         signature_png=signature_png,
         tools=tools_choice,
+        selected_methods=selected_methods,
     )
 
     slug = re.sub(r"[^A-Za-z0-9]+", "_", client_org).strip("_") or "Client"
