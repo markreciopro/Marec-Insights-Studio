@@ -82,17 +82,20 @@ def _logo_resized(max_px: int) -> Optional[bytes]:
     if raw is None or Image is None:
         return raw
     try:
+        from PIL import ImageOps
         img = Image.open(io.BytesIO(raw)).convert("RGBA")
         w, h = img.size
-        # Crop to the central parrot icon area so only the parrot is shown
-        crop_box = (int(w * 0.36), int(h * 0.34), int(w * 0.64), int(h * 0.66))
-        cropped = img.crop(crop_box)
-        side = max(cropped.size)
-        square = Image.new("RGBA", (side, side), (9, 21, 46, 255))
-        square.paste(cropped, ((side - cropped.width) // 2, (side - cropped.height) // 2), cropped)
-        square.thumbnail((max_px, max_px))
+        # Tight focus around the parrot mark
+        crop_box = (int(w * 0.41), int(h * 0.39), int(w * 0.59), int(h * 0.61))
+        parrot = img.crop(crop_box)
+        # Trim any transparent/near-black border around the parrot so it fills the circle
+        alpha = parrot.getchannel("A")
+        bbox = alpha.getbbox()
+        if bbox:
+            parrot = parrot.crop(bbox)
+        filled = ImageOps.fit(parrot, (max_px, max_px), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
         buf = io.BytesIO()
-        square.save(buf, format="PNG")
+        filled.save(buf, format="PNG")
         return buf.getvalue()
     except Exception:
         return raw
@@ -145,7 +148,7 @@ st.markdown(
     padding: 1.2rem 1.6rem; margin-bottom: 1rem;
 }
 .hero-brand-col { display: flex; flex-direction: column; align-items: center; gap: 0.45rem; flex-shrink: 0; }
-.hero-logo { width: 118px; height: 118px; border-radius: 50%; object-fit: cover; flex-shrink: 0;
+.hero-logo { width: 124px; height: 124px; border-radius: 50%; object-fit: cover; display: block; flex-shrink: 0;
     border: 2px solid #22D3EE; box-shadow: 0 0 28px rgba(34, 211, 238, 0.25); }
 .hero-logo-caption { color: #F8FAFC; font-size: 0.92rem; font-weight: 700; letter-spacing: 0.03em; text-align: center; }
 .marec-kicker { color: #22D3EE; font-family: monospace; font-size: 0.85rem;
