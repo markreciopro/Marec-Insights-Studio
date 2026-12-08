@@ -78,36 +78,90 @@ def _logo_bytes() -> Optional[bytes]:
 
 @lru_cache(maxsize=8)
 def _logo_resized(max_px: int) -> Optional[bytes]:
-    raw = _logo_bytes()
-    if raw is None or Image is None:
-        return raw
+    """Renders the circular cyan-to-magenta parrot mark cleanly on a dark background."""
+    size = max(int(max_px), 128)
     try:
-        from PIL import ImageOps
-        img = Image.open(io.BytesIO(raw)).convert("RGBA")
-        w, h = img.size
-        # Tight focus on the parrot icon only (avoids 'IN' text on the right)
-        crop_box = (int(w * 0.455), int(h * 0.42), int(w * 0.545), int(h * 0.58))
-        parrot = img.crop(crop_box)
-        rgb = np.asarray(parrot.convert("RGB"), dtype=np.int16)
-        # Keep pixels that are not dark background and not flat white text
-        not_dark = (rgb[:, :, 0] > 45) | (rgb[:, :, 1] > 45) | (rgb[:, :, 2] > 45)
-        max_c = rgb.max(axis=2)
-        min_c = rgb.min(axis=2)
-        colored_or_mid = not_dark & ~((max_c > 225) & (min_c > 215))
-        ys, xs = np.where(colored_or_mid)
-        if len(xs) > 0 and len(ys) > 0:
-            pad = 2
-            x0 = max(0, int(xs.min()) - pad)
-            y0 = max(0, int(ys.min()) - pad)
-            x1 = min(parrot.width, int(xs.max()) + 1 + pad)
-            y1 = min(parrot.height, int(ys.max()) + 1 + pad)
-            parrot = parrot.crop((x0, y0, x1, y1))
-        filled = ImageOps.fit(parrot, (max_px, max_px), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
+        from PIL import ImageDraw
+        scale = 4
+        s = size * scale
+        canvas = Image.new("RGBA", (s, s), (6, 17, 38, 255))
+
+        # Build horizontal cyan -> blue -> purple -> magenta gradient mask
+        grad_row = np.linspace(0.0, 1.0, s, dtype=np.float32)
+        c1 = np.array([34, 211, 238], dtype=np.float32)   # cyan
+        c2 = np.array([99, 102, 241], dtype=np.float32)   # indigo/violet
+        c3 = np.array([236, 72, 153], dtype=np.float32)   # magenta/pink
+
+        mid = 0.52
+        rgb_line = np.zeros((s, 3), dtype=np.float32)
+        left_mask = grad_row <= mid
+        t_left = np.clip(grad_row[left_mask] / mid, 0.0, 1.0)[:, None]
+        rgb_line[left_mask] = (1.0 - t_left) * c1 + t_left * c2
+
+        right_mask = ~left_mask
+        t_right = np.clip((grad_row[right_mask] - mid) / (1.0 - mid), 0.0, 1.0)[:, None]
+        rgb_line[right_mask] = (1.0 - t_right) * c2 + t_right * c3
+
+        grad_img = Image.fromarray(
+            np.broadcast_to(rgb_line.astype(np.uint8)[None, :, :], (s, s, 3)),
+            mode="RGB",
+        ).convert("RGBA")
+
+        # Draw parrot artwork onto an alpha mask
+        mask = Image.new("L", (s, s), 0)
+        dm = ImageDraw.Draw(mask)
+
+        pad = int(0.06 * s)
+        ring_w = int(0.055 * s)
+        # Outer broken ring arc
+        dm.arc([pad, pad, s - pad, s - pad], start=125, end=65, fill=255, width=ring_w)
+
+        # Eye circle
+        eye_cx, eye_cy = int(0.50 * s), int(0.35 * s)
+        eye_r = int(0.068 * s)
+        dm.ellipse([eye_cx - eye_r, eye_cy - eye_r, eye_cx + eye_r, eye_cy + eye_r], fill=255)
+
+        # Curved beak on right
+        dm.pieslice(
+            [int(0.45 * s), int(0.28 * s), int(0.86 * s), int(0.68 * s)],
+            start=-45,
+            end=55,
+            fill=255,
+        )
+        dm.chord(
+            [int(0.50 * s), int(0.32 * s), int(0.82 * s), int(0.62 * s)],
+            start=-35,
+            end=45,
+            fill=0,
+        )
+
+        # Wing / crest feathers on lower-left
+        feather_boxes = [
+            ([int(0.20 * s), int(0.48 * s), int(0.52 * s), int(0.60 * s)], 20, 75, int(0.042 * s)),
+            ([int(0.24 * s), int(0.56 * s), int(0.54 * s), int(0.68 * s)], 15, 75, int(0.042 * s)),
+            ([int(0.29 * s), int(0.64 * s), int(0.56 * s), int(0.76 * s)], 10, 75, int(0.040 * s)),
+        ]
+        for fbox, a0, a1, fw in feather_boxes:
+            dm.arc(fbox, start=a0, end=a1, fill=255, width=fw)
+
+        # Inner neck contour
+        dm.arc(
+            [int(0.18 * s), int(0.18 * s), int(0.82 * s), int(0.82 * s)],
+            start=135,
+            end=265,
+            fill=255,
+            width=int(0.036 * s),
+        )
+
+        parrot_rgba = Image.composite(grad_img, Image.new("RGBA", (s, s), (6, 17, 38, 0)), mask)
+        canvas = Image.alpha_composite(canvas, parrot_rgba)
+        final_img = canvas.resize((size, size), resample=Image.Resampling.LANCZOS)
+
         buf = io.BytesIO()
-        filled.save(buf, format="PNG")
+        final_img.save(buf, format="PNG")
         return buf.getvalue()
     except Exception:
-        return raw
+        return _logo_bytes()
 
 
 def logo_data_uri(max_px: int = 240) -> str:
