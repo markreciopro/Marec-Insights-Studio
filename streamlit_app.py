@@ -552,9 +552,9 @@ VIEW_CLEAN = "🧹 Clean & mask data"
 VIEW_VAL = "✅ Check an AI tool"
 VIEW_DIAG = "📊 30-day diagnostic"
 VIEW_SAFETY = "🛡️ AI safety checklist"
-📝 📝 Scope of Engagement & Proposal"
-💻 💻 Developer code"
-☑️ ☑️ 5-phase checklist"
+"📝 Scope of Engagement & Proposal",
+"💻 Developer code",
+"☑️ 5-phase checklist",
 
 PII_PATTERNS: Dict[str, re.Pattern[str]] = {
     "email": re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$"),
