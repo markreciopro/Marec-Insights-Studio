@@ -64,16 +64,19 @@ def _logo_bytes() -> Optional[bytes]:
 @lru_cache(maxsize=4)
 def _logo_resized(max_px: int) -> Optional[bytes]:
     raw = _logo_bytes()
-    if raw is None or Image is None:
-        return raw
+    if not raw or Image is None:
+        return None
     try:
+        with Image.open(io.BytesIO(raw)) as probe:
+            probe.verify()
         img = Image.open(io.BytesIO(raw)).convert("RGBA")
+        img.load()
         img.thumbnail((max_px, max_px))
         buf = io.BytesIO()
         img.save(buf, format="PNG")
         return buf.getvalue()
     except Exception:
-        return raw
+        return None
 
 
 def logo_data_uri(max_px: int = 240) -> str:
@@ -87,7 +90,9 @@ def logo_image(max_px: int = 256):
     data = _logo_resized(max_px)
     if data and Image is not None:
         try:
-            return Image.open(io.BytesIO(data))
+            img = Image.open(io.BytesIO(data)).convert("RGBA")
+            img.load()
+            return img
         except Exception:
             return None
     return None
@@ -95,7 +100,7 @@ def logo_image(max_px: int = 256):
 
 st.set_page_config(
     page_title="Marec Insights Studio — HR & People Analytics, AI Validation & Proposal Studio",
-    page_icon=logo_image(64) or "🦜",
+    page_icon="🦜",
     layout="wide",
 )
 
