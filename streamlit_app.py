@@ -697,6 +697,28 @@ if view == "🧹 Clean & mask data (All Tabs)":
         show_df(masked_df)
 
 elif view == "📝 Scope of Engagement & Contract":
+    _offer_weeks_val = int(selected_offer.get("weeks", 4)) if "selected_offer" in locals() and isinstance(selected_offer, dict) else 4
+    _client_org_val = client_org if "client_org" in locals() else ""
+    _client_contact_val = client_contact if "client_contact" in locals() else ""
+    _offer_choice_val = offer_choice if "offer_choice" in locals() else "30-Day People Analytics & Strategy Diagnostic"
+    _fee_val = int(fee_amount) if "fee_amount" in locals() else 5500
+    _terms_val = payment_terms if "payment_terms" in locals() else "Net 15"
+    _dec_val = decision_text if "decision_text" in locals() else "Reduce overtime and align staffing"
+    _notes_val = scope_notes if "scope_notes" in locals() else "Multi-tab cleaning, masking, 5-phase diagnostic & readout"
+    _sheets_val = sheet_names if "sheet_names" in locals() else ["HRIS", "Timekeeping"]
+    _logo_val = _logo_resized(160) if "_logo_resized" in globals() else None
+    render_scope_wbs_gantt_and_signatures(
+        client_org=_client_org_val,
+        client_contact=_client_contact_val,
+        offer_name=_offer_choice_val,
+        offer_weeks=_offer_weeks_val,
+        fee_amount=_fee_val,
+        payment_terms=_terms_val,
+        decision_text=_dec_val,
+        scope_notes=_notes_val,
+        active_sheets=_sheets_val,
+        logo_bytes=_logo_val,
+    )
     st.subheader("Scope of Engagement & Contract")
     offer_names = [str(o["name"]) for o in OFFERS]
     c1, c2, c3 = st.columns(3)
