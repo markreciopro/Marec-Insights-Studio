@@ -2,22 +2,21 @@
 import html
 import pandas as pd
 import streamlit as st
-from marec_privacy_engine import DEFAULT_PII_COLS, build_token_matched_dataset
+from marec_privacy_engine import (
+    DEFAULT_ID_COLS,
+    DEFAULT_ID_SUFFIX,
+    DEFAULT_SENSITIVE_COLS,
+    build_id_plus_mask_pair,
+)
 
-st.set_page_config(page_title="Marec Insights Studio — Token ID Match", layout="wide")
+st.set_page_config(page_title="Marec Insights Studio — ID + Mask", layout="wide")
 st.title("Marec Insights Studio")
 st.caption("Founded by Mark Anthony Recio · Revenue up, labor down. This is the goal.")
 
 with st.sidebar:
-    id_mode = st.selectbox(
-        "Employee_ID matching mode",
-        ["Similar ID (E1196_9A4F)", "Opaque Token (PK_...)"],
-        index=0,
-    )
-    suffix_len = st.slider("Similar ID suffix length", 3, 8, 4)
-    public_safe = st.toggle("Public / AI-Chat Safe (drop high-risk PII)", value=False)
-    include_vault = st.checkbox("Include local crosswalk vault in .xlsx", value=False)
-    salt = st.text_input("HMAC salt (env: MAREC_HMAC_SALT)", value="", type="password")
+    id_suffix = st.text_input("ID suffix", value=DEFAULT_ID_SUFFIX)
+    salt = st.text_input("Local PII salt", value="MAREC-ID-MASK-2026", type="password")
+    sensitive_mode = st.selectbox("Sensitive masking", ["alias", "redact"], index=0)
     rows_to_show = st.slider("Rows to inspect", 5, 50, 15)
 
 uploaded = st.file_uploader("Upload HRIS CSV or Excel", type=["csv", "xlsx", "xls"])
@@ -25,32 +24,28 @@ uploaded = st.file_uploader("Upload HRIS CSV or Excel", type=["csv", "xlsx", "xl
 if uploaded is not None:
     df = pd.read_csv(uploaded) if uploaded.name.lower().endswith(".csv") else pd.read_excel(uploaded)
     cols = list(df.columns)
-    pii_cols = st.multiselect("Sensitive columns to mask", cols, default=[c for c in DEFAULT_PII_COLS if c in cols])
+    id_cols = st.multiselect("ID columns (keep same + suffix)", cols, default=[c for c in DEFAULT_ID_COLS if c in cols])
+    sens_cols = st.multiselect("Sensitive columns to mask", cols, default=[c for c in DEFAULT_SENSITIVE_COLS if c in cols])
 
-    out = build_token_matched_dataset(
+    out = build_id_plus_mask_pair(
         df=df,
-        salt=salt or None,
-        id_mode=id_mode,
-        suffix_len=suffix_len,
-        pii_cols=pii_cols,
-        public_safe=public_safe,
+        id_cols=id_cols,
+        id_suffix=id_suffix,
+        sensitive_cols=sens_cols,
+        salt=salt,
+        sensitive_mode=sensitive_mode,
     )
-    raw_ui, masked, proof, vault = out["raw_ui"], out["masked"], out["proof"], out["vault"]
-
-    m1, m2, m3 = st.columns(3)
-    m1.metric("Rows Linked by Token_ID", len(masked))
-    m2.metric("Shared Token_ID Parity", "100%")
-    m3.metric("ID Mode", "Similar" if id_mode.startswith("Similar") else "Opaque PK")
+    raw_ui, masked, proof = out["raw_ui"], out["masked"], out["proof"]
 
     preview_cols = [
-        c for c in ["Record_UID", "Token_ID", "Employee_ID", "Supervisor_ID", "First_Name", "Last_Name", "Department", "Pay_Rate"]
-        if c in raw_ui.columns and c in masked.columns
+        c for c in ["Record_UID", "Employee_ID", "Supervisor_ID", "First_Name", "Last_Name", "Department", "Pay_Rate"]
+        if c in masked.columns
     ] or list(masked.columns[:7])
 
     left, right = st.columns(2)
     for pane, frame, title in [
-        (left, raw_ui, "Cleaned Raw (Protected UI + Token_ID)"),
-        (right, masked, "Masked Data (Similar ID + Token_ID)"),
+        (left, raw_ui, "Cleaned Raw (Protected UI)"),
+        (right, masked, f"Masked Data (ID + {id_suffix or DEFAULT_ID_SUFFIX})"),
     ]:
         with pane:
             th = "".join(
@@ -63,11 +58,9 @@ if uploaded is not None:
                 for c in preview_cols:
                     v = frame.at[r, c]
                     txt = "NULL" if pd.isna(v) else str(v)
-                    if c == "Token_ID":
-                        bg, fg = "#0f172a", "#00f5d4"
-                    elif c == "Employee_ID":
+                    if c in id_cols:
                         bg, fg = "#172554", "#bfdbfe"
-                    elif c in pii_cols or txt in {"[PROTECTED]", "SUPPRESSED"}:
+                    elif c in sens_cols or txt == "[PROTECTED]":
                         bg, fg = "#450a0a", "#fecaca"
                     else:
                         bg, fg = "#064e3b", "#a7f3d0"
@@ -81,14 +74,14 @@ if uploaded is not None:
                 unsafe_allow_html=True,
             )
 
-    st.subheader("Token_ID & Column Match Proof")
+    st.subheader("Match Proof")
     st.dataframe(proof, use_container_width=True)
 
     stem = uploaded.name.rsplit(".", 1)[0]
     st.download_button(
-        "Download Token-Matched CSV",
+        "Download ID+Mask CSV",
         masked.to_csv(index=False).encode("utf-8"),
-        f"{stem}_token_matched.csv",
+        f"{stem}_id_mask.csv",
         "text/csv",
     )
 
@@ -96,11 +89,9 @@ if uploaded is not None:
     with pd.ExcelWriter(buf, engine="openpyxl") as writer:
         masked.to_excel(writer, sheet_name="Masked_Data", index=False)
         proof.to_excel(writer, sheet_name="Match_Proof", index=False)
-        if include_vault:
-            vault.to_excel(writer, sheet_name="Local_Crosswalk_Vault", index=False)
     st.download_button(
         "Download Workbook (.xlsx)",
         buf.getvalue(),
-        f"{stem}_token_matched.xlsx",
+        f"{stem}_id_mask_proof.xlsx",
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     )
