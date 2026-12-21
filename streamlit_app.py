@@ -7,10 +7,15 @@ from marec_privacy_engine import (
     DEFAULT_SENSITIVE_COLS,
     build_organized_token_pair,
 )
+from marec_studio_artifacts import (
+    build_code_snippets,
+    build_consulting_contract_md,
+    build_engagement_proposal_md,
+)
 
-ENGINE_BUILD = "2026-12-20-MULTI-TAB-TOKEN-V9"
+ENGINE_BUILD = "2026-12-20-STUDIO-SUITE-V10"
 
-st.set_page_config(page_title="Marec Insights Studio — Multi-Tab Token Match", layout="wide")
+st.set_page_config(page_title="Marec Insights Studio — Multi-Tab Token & Model Suite", layout="wide")
 st.title("Marec Insights Studio")
 st.caption(f"Founded by Mark Anthony Recio · Revenue up, labor down. This is the goal. · Build: {ENGINE_BUILD}")
 
@@ -30,6 +35,10 @@ with st.sidebar:
     preview_limit = st.slider("Max rows (if full sheet unchecked)", 10, 500, 275)
     include_bridge = st.checkbox("Include Dim_Employee_Bridge in .xlsx", value=True)
     include_crosswalk = st.checkbox("Include offline crosswalk sheet in .xlsx", value=False)
+    st.divider()
+    client_name = st.text_input("Client / Organization", value="Approved Resort & HRIS Client")
+    project_title = st.text_input("Engagement Title", value="HRIS Tokenization, Parity Audit & Semantic Model")
+    payment_terms = st.text_input("Contract Payment Terms", value="Net 15")
 
 
 def render_highlighted_table(frame: pd.DataFrame, id_cols: list[str], sensitive_cols: list[str]) -> str:
@@ -82,25 +91,23 @@ def _safe_sheet_name(prefix: str, name: str, used: set[str]) -> str:
 
 uploaded = st.file_uploader("Upload HRIS CSV or Excel", type=["csv", "xlsx", "xls"])
 
+sheets: dict[str, pd.DataFrame] = {}
+selected_sheet = "Sample_Scope"
+id_cols = DEFAULT_ID_COLS
+sensitive_cols = DEFAULT_SENSITIVE_COLS
+
 if uploaded is not None:
     file_bytes = uploaded.getvalue()
     is_excel = uploaded.name.lower().endswith((".xlsx", ".xls"))
-
-    sheets: dict[str, pd.DataFrame] = {}
     if is_excel:
         xls = pd.ExcelFile(BytesIO(file_bytes), engine="openpyxl")
         for sheet_name in xls.sheet_names:
             sheets[sheet_name] = xls.parse(sheet_name)
     else:
-        sheet_key = uploaded.name.rsplit(".", 1)[0]
-        sheets[sheet_key] = pd.read_csv(BytesIO(file_bytes))
+        sheets[uploaded.name.rsplit(".", 1)[0]] = pd.read_csv(BytesIO(file_bytes))
 
     sheet_names = list(sheets.keys())
-    selected_sheet = st.selectbox(
-        f"Spreadsheet tab ({len(sheet_names)} available)",
-        sheet_names,
-        index=0,
-    )
+    selected_sheet = st.selectbox(f"Spreadsheet tab ({len(sheet_names)} available)", sheet_names, index=0)
     df = sheets[selected_sheet]
     all_cols = list(df.columns)
 
@@ -114,11 +121,10 @@ if uploaded is not None:
         )
     with c_sel2:
         sens_choices = [c for c in all_cols if c not in id_cols]
-        default_sens = [c for c in DEFAULT_SENSITIVE_COLS if c in sens_choices]
         sensitive_cols = st.multiselect(
             "Sensitive columns (masked)",
             sens_choices,
-            default=default_sens,
+            default=[c for c in DEFAULT_SENSITIVE_COLS if c in sens_choices],
             key=f"sens_{selected_sheet}",
         )
     with c_sel3:
@@ -158,28 +164,44 @@ if uploaded is not None:
     m3.metric("Token_Code Match", "100%")
     m4.metric("Active Tab", f"{sheet_names.index(selected_sheet) + 1} of {len(sheet_names)}")
 
-    st.markdown(
-        "<div style='display:flex;gap:12px;flex-wrap:wrap;font-size:12px;margin:6px 0 12px 0;'>"
-        "<span style='padding:3px 8px;border-radius:4px;background:#083344;color:#67e8f9;border:1px solid #334155;'>Token_Code (Exact Match)</span>"
-        "<span style='padding:3px 8px;border-radius:4px;background:#0f172a;color:#00f5d4;border:1px solid #334155;'>Entity / Supervisor Tokens</span>"
-        "<span style='padding:3px 8px;border-radius:4px;background:#172554;color:#bfdbfe;border:1px solid #334155;'>Identical IDs</span>"
-        "<span style='padding:3px 8px;border-radius:4px;background:#064e3b;color:#a7f3d0;border:1px solid #334155;'>Exact Parity</span>"
-        "<span style='padding:3px 8px;border-radius:4px;background:#450a0a;color:#fecaca;border:1px solid #334155;'>Masked / Protected PII</span>"
-        "</div>",
-        unsafe_allow_html=True,
-    )
-
     raw_view = raw_ui_f if show_all_rows else raw_ui_f.head(preview_limit)
     masked_view = masked_f if show_all_rows else masked_f.head(preview_limit)
+else:
+    cleaned_raw = cleaned_masked = bridge = relationships = proof = pd.DataFrame()
+    target_ids = id_cols
+    target_sens = sensitive_cols
+    raw_view = masked_view = pd.DataFrame()
+    sheet_names = []
 
-    tab_grid, tab_model, tab_audit, tab_tabs = st.tabs([
-        "Side-by-Side Spreadsheets",
-        "Model Relations & Bridge",
-        "Parity Audit",
-        f"All Uploaded Tabs ({len(sheet_names)})",
-    ])
+proposal_md = build_engagement_proposal_md(
+    client_name=client_name,
+    project_title=project_title,
+    scope_tabs=sheet_names,
+    id_cols=target_ids,
+    sensitive_cols=target_sens,
+    mask_mode=mask_mode,
+    fee_structure=f"Fixed Milestone / {payment_terms}",
+)
+contract_md = build_consulting_contract_md(
+    client_name=client_name,
+    project_title=project_title,
+    payment_terms=payment_terms,
+)
+snippets = build_code_snippets(target_ids, target_sens, mask_mode)
 
-    with tab_grid:
+tab_grid, tab_model, tab_audit, tab_tabs, tab_code, tab_legal = st.tabs([
+    "Side-by-Side Spreadsheets",
+    "Model Relations & Bridge",
+    "Parity Audit",
+    f"All Uploaded Tabs ({len(sheet_names)})",
+    "Code (Python / R / PBI / SQL)",
+    "Proposal & Contract",
+])
+
+with tab_grid:
+    if uploaded is None:
+        st.info("Upload an HRIS CSV or Excel workbook above to inspect side-by-side highlighted sheets.")
+    else:
         left, right = st.columns(2)
         with left:
             st.subheader(f"Cleaned & Organized Raw — {selected_sheet} ({len(raw_view)} x {len(raw_view.columns)})")
@@ -188,109 +210,101 @@ if uploaded is not None:
             st.subheader(f"Cleaned & Organized Masked — {selected_sheet} ({len(masked_view)} x {len(masked_view.columns)})")
             st.markdown(render_highlighted_table(masked_view, target_ids, target_sens), unsafe_allow_html=True)
 
-    with tab_model:
-        st.subheader("Recommended Semantic Model Relationships")
+with tab_model:
+    if uploaded is None:
+        st.info("Upload a workbook to inspect Dim_Employee_Bridge and relationship mappings.")
+    else:
         st.dataframe(relationships, use_container_width=True)
-        st.subheader("Dim_Employee_Bridge (Join Table)")
-        st.dataframe(bridge, use_container_width=True, height=420)
+        st.dataframe(bridge, use_container_width=True, height=400)
 
-    with tab_audit:
-        st.subheader("Column-Level Similarity & Masking Proof")
+with tab_audit:
+    if uploaded is None:
+        st.info("Upload a workbook to inspect column-level parity proof.")
+    else:
         st.dataframe(proof, use_container_width=True)
 
-    with tab_tabs:
-        manifest_rows = []
-        for s_name, s_df in sheets.items():
-            s_ids = [c for c in DEFAULT_ID_COLS if c in s_df.columns]
-            s_sens = [c for c in DEFAULT_SENSITIVE_COLS if c in s_df.columns and c not in s_ids]
-            manifest_rows.append({
+with tab_tabs:
+    if not sheets:
+        st.info("No workbook tabs uploaded yet.")
+    else:
+        manifest_rows = [
+            {
                 "Tab_Name": s_name,
                 "Rows": len(s_df),
                 "Columns": len(s_df.columns),
-                "Detected_IDs": ", ".join(s_ids) if s_ids else "None",
-                "Detected_Sensitive": ", ".join(s_sens) if s_sens else "None",
-            })
-        st.subheader("Uploaded Workbook Tab Inventory")
+                "Detected_IDs": ", ".join([c for c in DEFAULT_ID_COLS if c in s_df.columns]) or "None",
+                "Detected_Sensitive": ", ".join([c for c in DEFAULT_SENSITIVE_COLS if c in s_df.columns]) or "None",
+            }
+            for s_name, s_df in sheets.items()
+        ]
         st.dataframe(pd.DataFrame(manifest_rows), use_container_width=True)
 
+with tab_code:
+    c_py, c_r = st.columns(2)
+    with c_py:
+        st.subheader("Python (HMAC Token & Parity)")
+        st.code(snippets["Python"], language="python")
+        st.download_button("Download Python Script", snippets["Python"].encode("utf-8"), "marec_token_parity.py", "text/x-python")
+    with c_r:
+        st.subheader("R (Join & Parity Check)")
+        st.code(snippets["R"], language="r")
+        st.download_button("Download R Script", snippets["R"].encode("utf-8"), "marec_token_parity.R", "text/plain")
+    c_pbi, c_sql = st.columns(2)
+    with c_pbi:
+        st.subheader("Power BI (DAX Measures & Model)")
+        st.code(snippets["Power BI (DAX)"], language="dax")
+        st.download_button("Download DAX Measures", snippets["Power BI (DAX)"].encode("utf-8"), "marec_model_measures.dax", "text/plain")
+    with c_sql:
+        st.subheader("SQL (PostgreSQL / Neon DDL & Audit)")
+        st.code(snippets["SQL"], language="sql")
+        st.download_button("Download SQL Script", snippets["SQL"].encode("utf-8"), "marec_token_parity.sql", "application/sql")
+
+with tab_legal:
+    p_col, c_col = st.columns(2)
+    with p_col:
+        st.subheader("Engagement Proposal")
+        st.markdown(proposal_md)
+        st.download_button("Download Proposal (.md)", proposal_md.encode("utf-8"), "MAREC_Engagement_Proposal.md", "text/markdown")
+    with c_col:
+        st.subheader("Consulting Contract")
+        st.markdown(contract_md)
+        st.download_button("Download Contract (.md)", contract_md.encode("utf-8"), "MAREC_Consulting_Contract.md", "text/markdown")
+
+if uploaded is not None:
     stem = uploaded.name.rsplit(".", 1)[0]
-    safe_tab = "".join(ch if ch.isalnum() or ch in {"_", "-"} else "_" for ch in selected_sheet)
-    c_dl1, c_dl2, c_dl3, c_dl4 = st.columns(4)
-    with c_dl1:
-        st.download_button(
-            "Cleaned Raw CSV",
-            cleaned_raw.to_csv(index=False).encode("utf-8"),
-            f"{stem}_{safe_tab}_cleaned_raw_token.csv",
-            "text/csv",
-        )
-    with c_dl2:
-        st.download_button(
-            "Cleaned Masked CSV",
-            cleaned_masked.to_csv(index=False).encode("utf-8"),
-            f"{stem}_{safe_tab}_cleaned_masked_token.csv",
-            "text/csv",
-        )
-    with c_dl3:
-        buf_tab = BytesIO()
-        with pd.ExcelWriter(buf_tab, engine="openpyxl") as writer:
-            cleaned_raw.to_excel(writer, sheet_name="Cleaned_Raw", index=False)
-            cleaned_masked.to_excel(writer, sheet_name="Cleaned_Masked", index=False)
-            relationships.to_excel(writer, sheet_name="Model_Relationships", index=False)
-            proof.to_excel(writer, sheet_name="Match_Proof", index=False)
-            if include_bridge:
-                bridge.to_excel(writer, sheet_name="Dim_Employee_Bridge", index=False)
-            if include_crosswalk:
-                bridge[["Token_Code", "Record_UID", "Entity_Token", "Employee_ID"]].to_excel(
-                    writer, sheet_name="Offline_Crosswalk", index=False
-                )
-        st.download_button(
-            "Active Tab Workbook (.xlsx)",
-            buf_tab.getvalue(),
-            f"{stem}_{safe_tab}_token_workbook.xlsx",
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        )
-    with c_dl4:
-        buf_all = BytesIO()
-        used_names: set[str] = set()
-        manifest_export = []
-        with pd.ExcelWriter(buf_all, engine="openpyxl") as writer:
-            for s_name, s_df in sheets.items():
-                s_ids = [c for c in DEFAULT_ID_COLS if c in s_df.columns]
-                s_sens = [c for c in DEFAULT_SENSITIVE_COLS if c in s_df.columns and c not in s_ids]
-                s_out = build_organized_token_pair(
-                    df=s_df,
-                    salt=salt or None,
-                    id_cols=s_ids,
-                    sensitive_cols=s_sens,
-                    mask_mode=mask_mode,
-                    organize_columns=organize_cols,
-                )
-                raw_sheet = _safe_sheet_name("Raw", s_name, used_names)
-                msk_sheet = _safe_sheet_name("Mask", s_name, used_names)
-                s_out["cleaned_raw"].to_excel(writer, sheet_name=raw_sheet, index=False)
-                s_out["cleaned_masked"].to_excel(writer, sheet_name=msk_sheet, index=False)
-                if include_bridge:
-                    br_sheet = _safe_sheet_name("Br", s_name, used_names)
-                    s_out["bridge"].to_excel(writer, sheet_name=br_sheet, index=False)
-                if include_crosswalk:
-                    cw_sheet = _safe_sheet_name("Cw", s_name, used_names)
-                    s_out["bridge"][["Token_Code", "Record_UID", "Entity_Token", "Employee_ID"]].to_excel(
-                        writer, sheet_name=cw_sheet, index=False
-                    )
-                manifest_export.append({
-                    "Source_Tab": s_name,
-                    "Raw_Sheet": raw_sheet,
-                    "Masked_Sheet": msk_sheet,
-                    "Rows": len(s_df),
-                })
-            pd.DataFrame(manifest_export).to_excel(
-                writer,
-                sheet_name=_safe_sheet_name("Manifest", "Tabs", used_names),
-                index=False,
+    buf_all = BytesIO()
+    used_names: set[str] = set()
+    manifest_export = []
+    with pd.ExcelWriter(buf_all, engine="openpyxl") as writer:
+        for s_name, s_df in sheets.items():
+            s_ids = [c for c in DEFAULT_ID_COLS if c in s_df.columns]
+            s_sens = [c for c in DEFAULT_SENSITIVE_COLS if c in s_df.columns and c not in s_ids]
+            s_out = build_organized_token_pair(
+                df=s_df,
+                salt=salt or None,
+                id_cols=s_ids,
+                sensitive_cols=s_sens,
+                mask_mode=mask_mode,
+                organize_columns=organize_cols,
             )
-        st.download_button(
-            "Batch All Tabs (.xlsx)",
-            buf_all.getvalue(),
-            f"{stem}_all_tabs_token_workbook.xlsx",
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            raw_sheet = _safe_sheet_name("Raw", s_name, used_names)
+            msk_sheet = _safe_sheet_name("Mask", s_name, used_names)
+            s_out["cleaned_raw"].to_excel(writer, sheet_name=raw_sheet, index=False)
+            s_out["cleaned_masked"].to_excel(writer, sheet_name=msk_sheet, index=False)
+            if include_bridge:
+                s_out["bridge"].to_excel(writer, sheet_name=_safe_sheet_name("Br", s_name, used_names), index=False)
+            if include_crosswalk:
+                s_out["bridge"][["Token_Code", "Record_UID", "Entity_Token", "Employee_ID"]].to_excel(
+                    writer, sheet_name=_safe_sheet_name("Cw", s_name, used_names), index=False
+                )
+            manifest_export.append({"Source_Tab": s_name, "Raw_Sheet": raw_sheet, "Masked_Sheet": msk_sheet, "Rows": len(s_df)})
+        pd.DataFrame(manifest_export).to_excel(writer, sheet_name=_safe_sheet_name("Manifest", "Tabs", used_names), index=False)
+        pd.DataFrame([{"Section": "Engagement_Proposal", "Content": proposal_md}, {"Section": "Consulting_Contract", "Content": contract_md}]).to_excel(
+            writer, sheet_name="Engagement_Docs", index=False
         )
+    st.download_button(
+        "Batch All Tabs + Docs (.xlsx)",
+        buf_all.getvalue(),
+        f"{stem}_all_tabs_suite_workbook.xlsx",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
