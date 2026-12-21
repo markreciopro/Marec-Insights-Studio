@@ -159,6 +159,49 @@ if uploaded is not None:
         masked_f = cleaned_masked
 
     raw_view = raw_ui_f if show_all_rows else raw_ui_f.head(preview_limit)
+    # --- Direct Downloads: Cleaned Raw & Cleaned Masked ---
+    stem = uploaded.name.rsplit(".", 1)[0]
+    safe_tab = "".join(ch if ch.isalnum() or ch in {"_", "-"} else "_" for ch in selected_sheet)
+
+    paired_xlsx_buf = BytesIO()
+    with pd.ExcelWriter(paired_xlsx_buf, engine="openpyxl") as writer:
+        cleaned_raw.to_excel(writer, sheet_name="Cleaned_Raw", index=False)
+        cleaned_masked.to_excel(writer, sheet_name="Cleaned_Masked", index=False)
+        if include_bridge and not bridge.empty:
+            bridge.to_excel(writer, sheet_name="Dim_Employee_Bridge", index=False)
+        if include_crosswalk and not bridge.empty:
+            cols_cw = [c for c in ["Token_Code", "Record_UID", "Entity_Token", "Employee_ID"] if c in bridge.columns]
+            bridge[cols_cw].to_excel(writer, sheet_name="Offline_Crosswalk", index=False)
+
+    st.markdown("#### Download Cleaned Datasets (Active Tab)")
+    d1, d2, d3 = st.columns(3)
+    with d1:
+        st.download_button(
+            "Download Cleaned Raw (CSV)",
+            cleaned_raw.to_csv(index=False).encode("utf-8"),
+            f"{stem}_{safe_tab}_cleaned_raw.csv",
+            "text/csv",
+            key=f"dl_raw_csv_{safe_tab}",
+            use_container_width=True,
+        )
+    with d2:
+        st.download_button(
+            "Download Cleaned Masked (CSV)",
+            cleaned_masked.to_csv(index=False).encode("utf-8"),
+            f"{stem}_{safe_tab}_cleaned_masked.csv",
+            "text/csv",
+            key=f"dl_mask_csv_{safe_tab}",
+            use_container_width=True,
+        )
+    with d3:
+        st.download_button(
+            "Download Raw + Masked Pair (.xlsx)",
+            paired_xlsx_buf.getvalue(),
+            f"{stem}_{safe_tab}_cleaned_raw_and_masked.xlsx",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            key=f"dl_pair_xlsx_{safe_tab}",
+            use_container_width=True,
+        )
     masked_view = masked_f if show_all_rows else masked_f.head(preview_limit)
 else:
     cleaned_raw = cleaned_masked = bridge = relationships = proof = pd.DataFrame()
@@ -414,3 +457,4 @@ if uploaded is not None:
         f"{stem}_all_tabs_suite_workbook.xlsx",
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     )
+
