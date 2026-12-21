@@ -7,15 +7,21 @@ from marec_privacy_engine import (
     build_full_sheet_masked_pair,
 )
 
-st.set_page_config(page_title="Marec Insights Studio — Full Spreadsheet Mask", layout="wide")
+ENGINE_BUILD = "2026-12-20-FLOW-ID-V1"
+
+st.set_page_config(page_title="Marec Insights Studio — HR & People Analytics", layout="wide")
 st.title("Marec Insights Studio")
-st.caption("Founded by Mark Anthony Recio · Revenue up, labor down. This is the goal.")
+st.caption(f"Founded by Mark Anthony Recio · Revenue up, labor down. This is the goal. · Build: {ENGINE_BUILD}")
 
 with st.sidebar:
-    st.markdown("**Mark Anthony Recio, MBA**")
-    st.caption("mark.recio@marec.site · (702) 695-8470")
+    st.markdown("### Marec Insights Studio")
+    st.caption("Founded by Mark Anthony Recio\n\nRevenue up, labor down. This is the goal.")
+    st.markdown("**Mark Anthony Recio, MBA**\n\nFounder & Principal Consultant")
+    st.markdown("mark.recio@marec.site")
+    st.caption("(702) 695-8470 · (702) 763-2573")
+    st.markdown("[marec.site](https://marec.site) · LinkedIn")
     st.divider()
-    id_suffix = st.text_input("ID suffix (e.g., Mask)", value=DEFAULT_ID_SUFFIX)
+    id_suffix = st.text_input("ID suffix", value=DEFAULT_ID_SUFFIX)
     mask_sup = st.checkbox("Apply suffix to Supervisor_ID", value=False)
     sensitive_mode = st.selectbox("Sensitive masking", ["token", "suppress", "redact"], index=0)
     salt = st.text_input("Match token salt (env: MAREC_HMAC_SALT)", value="", type="password")
@@ -27,7 +33,7 @@ uploaded = st.file_uploader("Upload HRIS CSV or Excel", type=["csv", "xlsx", "xl
 
 if uploaded is not None:
     df = pd.read_csv(uploaded) if uploaded.name.lower().endswith(".csv") else pd.read_excel(uploaded)
-    cols = list(df.columns)
+    cols = [c for c in df.columns if c != "Employee_ID"]
     sensitive_cols = st.multiselect(
         "Sensitive columns to mask",
         cols,
@@ -59,10 +65,10 @@ if uploaded is not None:
 
     left, right = st.columns(2)
     with left:
-        st.subheader(f"Cleaned Raw Spreadsheet ({len(raw_view)} × {len(raw_view.columns)})")
+        st.subheader(f"Cleaned Raw Spreadsheet ({len(raw_view)} x {len(raw_view.columns)})")
         st.dataframe(raw_view, use_container_width=True, height=650)
     with right:
-        st.subheader(f"Masked Spreadsheet ({len(masked_view)} × {len(masked_view.columns)})")
+        st.subheader(f"Masked Spreadsheet ({len(masked_view)} x {len(masked_view.columns)})")
         st.dataframe(masked_view, use_container_width=True, height=650)
 
     st.subheader("Token_Number & Column Parity Proof")

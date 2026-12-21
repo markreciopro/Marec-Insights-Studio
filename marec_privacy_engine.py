@@ -9,14 +9,7 @@ import pandas as pd
 
 DEFAULT_SALT_ENV = "MAREC_HMAC_SALT"
 DEFAULT_ID_SUFFIX = "Mask"
-DEFAULT_SENSITIVE_COLS = [
-    "First_Name",
-    "Last_Name",
-    "SSN_Last4",
-    "DOB",
-    "Email",
-    "Phone",
-]
+DEFAULT_SENSITIVE_COLS = ["First_Name", "Last_Name", "SSN_Last4", "DOB", "Email", "Phone"]
 
 
 def resolve_salt(explicit_salt: str | None = None) -> str:
@@ -77,13 +70,14 @@ def build_full_sheet_masked_pair(
     cleaned_raw.insert(1, "Token_Number", token_numbers)
     cleaned_raw.insert(2, "Match_Token", match_tokens)
 
+    # Explicitly keep Employee_ID on the flow-ID path (never run through MASK_ PII tokenizer)
     masked = cleaned_raw.copy()
     if "Employee_ID" in masked.columns:
         masked["Employee_ID"] = masked["Employee_ID"].apply(lambda v: _flow_id(v, id_suffix))
     if mask_supervisor_id and "Supervisor_ID" in masked.columns:
         masked["Supervisor_ID"] = masked["Supervisor_ID"].apply(lambda v: _flow_id(v, id_suffix))
 
-    target_sensitive = [c for c in (sensitive_cols or DEFAULT_SENSITIVE_COLS) if c in raw.columns]
+    target_sensitive = [c for c in (sensitive_cols or DEFAULT_SENSITIVE_COLS) if c in raw.columns and c != "Employee_ID"]
     for col in target_sensitive:
         masked[col] = masked[col].apply(lambda v: _mask_sensitive(v, col, effective_salt, mode=sensitive_mode))
 
@@ -111,9 +105,9 @@ def build_full_sheet_masked_pair(
         if col in {"Token_Number", "Match_Token"}:
             status = "SHARED_MATCH_KEY"
         elif col == "Employee_ID":
-            status = f"ID_PLUS_{id_suffix}"
+            status = f"FLOW_ID_{id_suffix}"
         elif col == "Supervisor_ID" and mask_supervisor_id:
-            status = f"SUP_PLUS_{id_suffix}"
+            status = f"FLOW_SUP_{id_suffix}"
         elif col in target_sensitive:
             status = f"MASKED_{sensitive_mode.upper()}"
         else:
