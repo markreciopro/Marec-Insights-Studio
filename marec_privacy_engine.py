@@ -26,8 +26,12 @@ def _hmac_code(value: str, scope: str, salt: str, length: int = 12) -> str:
     ).hexdigest().upper()[:length]
 
 
+def _is_missing(value: object) -> bool:
+    return pd.isna(value) or str(value).strip() in {"", "None", "nan", "<NA>"}
+
+
 def _mask_sensitive(value: object, col: str, salt: str, mode: str = "mask") -> object:
-    if pd.isna(value) or str(value).strip() in {"", "None", "nan", "<NA>"}:
+    if _is_missing(value):
         return np.nan
     raw = str(value).strip()
     if mode == "suppress":
@@ -37,12 +41,21 @@ def _mask_sensitive(value: object, col: str, salt: str, mode: str = "mask") -> o
     return f"MASK_{_hmac_code(raw, f'PII:{col}', salt, length=12)}"
 
 
-def build_same_id_masked_pair(
+def _entity_token(value: object, prefix: str, salt: str) -> object:
+    if _is_missing(value):
+        return np.nan
+    raw = str(value).strip()
+    return f"{prefix}_{_hmac_code(raw, f'REL:{prefix}', salt, length=10)}"
+
+
+def build_relational_masked_pair(
     df: pd.DataFrame,
     salt: str | None = None,
     id_cols: List[str] | None = None,
     sensitive_cols: List[str] | None = None,
     mask_mode: str = "mask",
+    id_flow_mode: str = "same",
+    id_suffix: str = "Mask",
 ) -> Dict[str, object]:
     effective_salt = resolve_salt(salt)
     raw = df.reset_index(drop=True).copy()
@@ -56,22 +69,41 @@ def build_same_id_masked_pair(
         if c in raw.columns and c not in target_ids
     ]
 
-    key_seed = [
-        "|".join(
-            [str(i)] + [("" if pd.isna(raw.at[i, c]) else str(raw.at[i, c]).strip()) for c in target_ids]
-        )
-        for i in range(len(raw))
-    ]
-    token_codes = [
-        f"TK_{i + 1:06d}_{_hmac_code(key_seed[i], 'ROW_TOKEN', effective_salt, length=10)}"
-        for i in range(len(raw))
-    ]
+    token_codes: List[str] = []
+    entity_tokens: List[object] = []
+    supervisor_tokens: List[object] = []
+
+    has_emp = "Employee_ID" in raw.columns
+    has_sup = "Supervisor_ID" in raw.columns
+
+    for i in range(len(raw)):
+        emp_val = "" if not has_emp or _is_missing(raw.at[i, "Employee_ID"]) else str(raw.at[i, "Employee_ID"]).strip()
+        sup_val = "" if not has_sup or _is_missing(raw.at[i, "Supervisor_ID"]) else str(raw.at[i, "Supervisor_ID"]).strip()
+        seed = "|".join([str(i)] + [("" if _is_missing(raw.at[i, c]) else str(raw.at[i, c]).strip()) for c in target_ids])
+        token_codes.append(f"TK_{i + 1:06d}_{_hmac_code(seed, 'ROW_TOKEN', effective_salt, length=10)}")
+        entity_tokens.append(_entity_token(emp_val, "EMP", effective_salt) if emp_val else np.nan)
+        supervisor_tokens.append(_entity_token(sup_val, "SUP", effective_salt) if sup_val else np.nan)
 
     cleaned_raw = raw.copy()
     cleaned_raw.insert(1, "Token_Code", token_codes)
+    if has_emp:
+        cleaned_raw.insert(2, "Entity_Token", entity_tokens)
+    if has_sup:
+        insert_at = 3 if has_emp else 2
+        cleaned_raw.insert(insert_at, "Supervisor_Token", supervisor_tokens)
 
-    # Keep all ID columns identical between Cleaned Raw and Masked; mask all sensitive columns
     masked = cleaned_raw.copy()
+    clean_suffix = (id_suffix or "Mask").strip()
+
+    if id_flow_mode == "suffix" and has_emp:
+        def _apply_suffix(val: object) -> object:
+            if _is_missing(val):
+                return np.nan
+            s = str(val).strip()
+            base = s[: -len(clean_suffix)] if clean_suffix and s.lower().endswith(clean_suffix.lower()) else s
+            return f"{base}{clean_suffix}"
+        masked["Employee_ID"] = masked["Employee_ID"].apply(_apply_suffix)
+
     for col in target_sensitive:
         masked[col] = masked[col].apply(lambda v: _mask_sensitive(v, col, effective_salt, mode=mask_mode))
 
@@ -79,9 +111,38 @@ def build_same_id_masked_pair(
     for col in target_sensitive:
         raw_ui[col] = np.where(raw_ui[col].isna(), np.nan, "[PROTECTED]")
 
-    crosswalk = pd.DataFrame({"Token_Code": token_codes})
-    for col in target_ids:
-        crosswalk[col] = raw[col]
+    bridge = pd.DataFrame({
+        "Token_Code": token_codes,
+        "Record_UID": raw["Record_UID"],
+        "Entity_Token": entity_tokens,
+        "Supervisor_Token": supervisor_tokens,
+        "Raw_Employee_ID": raw["Employee_ID"] if has_emp else np.nan,
+        "Masked_Employee_ID": masked["Employee_ID"] if has_emp else np.nan,
+    })
+
+    relationships = pd.DataFrame([
+        {
+            "Fact_Or_View": "Cleaned_Raw <-> Masked_Data",
+            "Join_Key": "Token_Code",
+            "Cardinality": "1 : 1",
+            "Cross_Filter": "Single (Audit Parity)",
+            "Purpose": "Row-level reconciliation across sorting and filtering",
+        },
+        {
+            "Fact_Or_View": "Masked_Data <-> Dim_Employee_Bridge",
+            "Join_Key": "Entity_Token",
+            "Cardinality": "Many : 1",
+            "Cross_Filter": "Single",
+            "Purpose": "Relate multi-period HRIS, payroll, and scheduling tables",
+        },
+        {
+            "Fact_Or_View": "Masked_Data <-> Self_Hierarchy",
+            "Join_Key": "Supervisor_Token -> Entity_Token",
+            "Cardinality": "Many : 1",
+            "Cross_Filter": "Single",
+            "Purpose": "Org-chart and span-of-control rollups without raw IDs",
+        },
+    ])
 
     proof_rows = []
     for col in cleaned_raw.columns:
@@ -92,10 +153,10 @@ def build_same_id_masked_pair(
             1,
         )
         null_parity = bool((r_s.isna() == m_s.isna()).all())
-        if col == "Token_Code":
-            status = "SHARED_TOKEN_CODE"
+        if col in {"Token_Code", "Entity_Token", "Supervisor_Token"}:
+            status = "RELATIONAL_TOKEN_KEY"
         elif col in target_ids:
-            status = "IDENTICAL_ID"
+            status = "SAME_ID_PARITY" if id_flow_mode == "same" else f"FLOW_ID_{clean_suffix}"
         elif col in target_sensitive:
             status = f"MASKED_{mask_mode.upper()}"
         else:
@@ -111,7 +172,8 @@ def build_same_id_masked_pair(
         "cleaned_raw": cleaned_raw,
         "raw_ui": raw_ui,
         "masked": masked,
-        "crosswalk": crosswalk,
+        "bridge": bridge,
+        "relationships": relationships,
         "proof": pd.DataFrame(proof_rows),
         "id_cols": target_ids,
         "sensitive_cols": target_sensitive,
