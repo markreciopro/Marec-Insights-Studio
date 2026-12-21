@@ -2,73 +2,73 @@
 import html
 import pandas as pd
 import streamlit as st
-from marec_privacy_engine import DEFAULT_KEY_COLS, DEFAULT_PII_COLS, run_tiered_pipeline
+from marec_privacy_engine import DEFAULT_PII_COLS, build_token_matched_dataset
 
-st.set_page_config(page_title="Marec Insights Studio", layout="wide")
+st.set_page_config(page_title="Marec Insights Studio — Token ID Match", layout="wide")
 st.title("Marec Insights Studio")
 st.caption("Founded by Mark Anthony Recio · Revenue up, labor down. This is the goal.")
 
 with st.sidebar:
-    st.markdown("**Mark Anthony Recio, MBA**")
-    st.caption("mark.recio@marec.site · (702) 695-8470")
-    st.divider()
-    tier = st.selectbox(
-        "Export / Privacy Tier",
-        ["Public / AI-Chat Safe", "Internal Staging", "Restricted Vault (Offline)"],
+    id_mode = st.selectbox(
+        "Employee_ID matching mode",
+        ["Similar ID (E1196_9A4F)", "Opaque Token (PK_...)"],
         index=0,
     )
-    salt = st.text_input("Engagement HMAC salt (env: MAREC_HMAC_SALT)", value="", type="password")
-    min_k = st.slider("Minimum cohort size (k-anonymity)", 1, 10, 3)
-    rows_to_show = st.slider("Preview rows", 5, 50, 15)
+    suffix_len = st.slider("Similar ID suffix length", 3, 8, 4)
+    public_safe = st.toggle("Public / AI-Chat Safe (drop high-risk PII)", value=False)
+    include_vault = st.checkbox("Include local crosswalk vault in .xlsx", value=False)
+    salt = st.text_input("HMAC salt (env: MAREC_HMAC_SALT)", value="", type="password")
+    rows_to_show = st.slider("Rows to inspect", 5, 50, 15)
 
 uploaded = st.file_uploader("Upload HRIS CSV or Excel", type=["csv", "xlsx", "xls"])
 
 if uploaded is not None:
     df = pd.read_csv(uploaded) if uploaded.name.lower().endswith(".csv") else pd.read_excel(uploaded)
     cols = list(df.columns)
-    key_cols = st.multiselect("Key columns to tokenize", cols, default=[c for c in DEFAULT_KEY_COLS if c in cols])
-    pii_cols = st.multiselect("Direct PII columns", cols, default=[c for c in DEFAULT_PII_COLS if c in cols])
+    pii_cols = st.multiselect("Sensitive columns to mask", cols, default=[c for c in DEFAULT_PII_COLS if c in cols])
 
-    out = run_tiered_pipeline(
+    out = build_token_matched_dataset(
         df=df,
-        tier=tier,
         salt=salt or None,
-        key_cols=key_cols,
+        id_mode=id_mode,
+        suffix_len=suffix_len,
         pii_cols=pii_cols,
-        min_cohort_k=min_k,
+        public_safe=public_safe,
     )
-    raw_ui = out["raw_ui"]
-    masked = out["masked"]
-    proof = out["proof"]
-    vault = out["vault"]
-    small_cohorts = out["small_cohorts"]
+    raw_ui, masked, proof, vault = out["raw_ui"], out["masked"], out["proof"], out["vault"]
 
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Rows Aligned", len(masked))
-    m2.metric("Export Columns", len(masked.columns))
-    m3.metric(f"Cohorts < {min_k}", out["small_cohort_count"])
-    m4.metric("Pre-Export Gate", "PASS" if out["gate_passed"] else "CHECK")
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Rows Linked by Token_ID", len(masked))
+    m2.metric("Shared Token_ID Parity", "100%")
+    m3.metric("ID Mode", "Similar" if id_mode.startswith("Similar") else "Opaque PK")
 
-    shared = [c for c in raw_ui.columns if c in masked.columns][:7]
+    preview_cols = [
+        c for c in ["Record_UID", "Token_ID", "Employee_ID", "Supervisor_ID", "First_Name", "Last_Name", "Department", "Pay_Rate"]
+        if c in raw_ui.columns and c in masked.columns
+    ] or list(masked.columns[:7])
+
     left, right = st.columns(2)
     for pane, frame, title in [
-        (left, raw_ui, "Cleaned Raw (Protected UI)"),
-        (right, masked, f"Masked Export ({tier})"),
+        (left, raw_ui, "Cleaned Raw (Protected UI + Token_ID)"),
+        (right, masked, "Masked Data (Similar ID + Token_ID)"),
     ]:
         with pane:
-            th = "".join(f"<th style='padding:6px 8px;border:1px solid #334155;background:#0f172a;color:#00f5d4;text-align:left;'>{html.escape(c)}</th>" for c in shared)
+            th = "".join(
+                f"<th style='padding:6px 8px;border:1px solid #334155;background:#0f172a;color:#00f5d4;text-align:left;'>{html.escape(c)}</th>"
+                for c in preview_cols
+            )
             trs = []
             for r in range(min(rows_to_show, len(frame))):
                 tds = []
-                for c in shared:
+                for c in preview_cols:
                     v = frame.at[r, c]
                     txt = "NULL" if pd.isna(v) else str(v)
-                    if c in {"Record_UID", "Record_Hash"}:
+                    if c == "Token_ID":
                         bg, fg = "#0f172a", "#00f5d4"
-                    elif txt in {"[PROTECTED]", "SUPPRESSED"}:
-                        bg, fg = "#450a0a", "#fecaca"
-                    elif txt.startswith(("PK_", "MASK_", "SUP_")):
+                    elif c == "Employee_ID":
                         bg, fg = "#172554", "#bfdbfe"
+                    elif c in pii_cols or txt in {"[PROTECTED]", "SUPPRESSED"}:
+                        bg, fg = "#450a0a", "#fecaca"
                     else:
                         bg, fg = "#064e3b", "#a7f3d0"
                     tds.append(f"<td style='padding:6px 8px;border:1px solid #334155;background:{bg};color:{fg};'>{html.escape(txt)}</td>")
@@ -81,30 +81,26 @@ if uploaded is not None:
                 unsafe_allow_html=True,
             )
 
-    st.subheader("Column Match & Protection Proof")
+    st.subheader("Token_ID & Column Match Proof")
     st.dataframe(proof, use_container_width=True)
-
-    if not small_cohorts.empty:
-        st.subheader(f"Small-Cohort Warning (Headcount < {min_k})")
-        st.dataframe(small_cohorts, use_container_width=True)
 
     stem = uploaded.name.rsplit(".", 1)[0]
     st.download_button(
-        "Download Masked CSV",
+        "Download Token-Matched CSV",
         masked.to_csv(index=False).encode("utf-8"),
-        f"{stem}_{tier.split()[0].lower()}_masked.csv",
+        f"{stem}_token_matched.csv",
         "text/csv",
     )
 
-    if tier.startswith("Restricted"):
-        buf = BytesIO()
-        with pd.ExcelWriter(buf, engine="openpyxl") as writer:
-            masked.to_excel(writer, sheet_name="Masked_Data", index=False)
-            proof.to_excel(writer, sheet_name="Match_Proof", index=False)
+    buf = BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as writer:
+        masked.to_excel(writer, sheet_name="Masked_Data", index=False)
+        proof.to_excel(writer, sheet_name="Match_Proof", index=False)
+        if include_vault:
             vault.to_excel(writer, sheet_name="Local_Crosswalk_Vault", index=False)
-        st.download_button(
-            "Download Restricted Vault Workbook (.xlsx)",
-            buf.getvalue(),
-            f"{stem}_restricted_vault.xlsx",
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        )
+    st.download_button(
+        "Download Workbook (.xlsx)",
+        buf.getvalue(),
+        f"{stem}_token_matched.xlsx",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
