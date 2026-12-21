@@ -133,9 +133,6 @@ def build_organized_token_pair(
         )
 
     raw_ui = cleaned_raw.copy()
-    for col in target_sensitive:
-        col_obj = raw_ui[col].astype(object)
-        raw_ui[col] = col_obj.where(raw_ui[col].isna(), "[PROTECTED]")
 
     if organize_columns:
         cleaned_raw = _organize_columns(cleaned_raw, target_ids, target_sensitive, sort_operational=True)
@@ -210,4 +207,5 @@ def build_organized_token_pair(
         "id_cols": target_ids,
         "sensitive_cols": target_sensitive,
     }
+
 
