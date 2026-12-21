@@ -49,17 +49,16 @@ def _mask_sensitive(value: object, col: str, salt: str, mode: str = "token") -> 
         return "SUPPRESSED"
     if mode == "redact":
         return "REDACTED"
-    code = _hmac_code(raw, f"PII:{col}", salt, length=12)
-    return f"MASK_{code}"
+    return f"MASK_{_hmac_code(raw, f'PII:{col}', salt, length=12)}"
 
 
-def build_flow_masked_pair(
+def build_full_sheet_masked_pair(
     df: pd.DataFrame,
     salt: str | None = None,
     id_suffix: str = DEFAULT_ID_SUFFIX,
     sensitive_cols: List[str] | None = None,
     sensitive_mode: str = "token",
-    include_supervisor_mask: bool = False,
+    mask_supervisor_id: bool = False,
 ) -> Dict[str, object]:
     effective_salt = resolve_salt(salt)
     raw = df.reset_index(drop=True).copy()
@@ -68,19 +67,20 @@ def build_flow_masked_pair(
         raw.insert(0, "Record_UID", [f"REC_{i + 1:05d}" for i in range(len(raw))])
 
     emp_series = raw["Employee_ID"].astype(str) if "Employee_ID" in raw.columns else pd.Series([""] * len(raw))
+    token_numbers = [i + 1 for i in range(len(raw))]
     match_tokens = [
-        f"TK_{_hmac_code(f'{i}|{emp_series.iat[i]}', 'ROW_MATCH', effective_salt, length=12)}"
+        f"TK_{token_numbers[i]:06d}_{_hmac_code(f'{i}|{emp_series.iat[i]}', 'ROW_MATCH', effective_salt, length=8)}"
         for i in range(len(raw))
     ]
 
     cleaned_raw = raw.copy()
-    cleaned_raw.insert(1, "Match_Token", match_tokens)
+    cleaned_raw.insert(1, "Token_Number", token_numbers)
+    cleaned_raw.insert(2, "Match_Token", match_tokens)
 
     masked = cleaned_raw.copy()
     if "Employee_ID" in masked.columns:
         masked["Employee_ID"] = masked["Employee_ID"].apply(lambda v: _flow_id(v, id_suffix))
-
-    if include_supervisor_mask and "Supervisor_ID" in masked.columns:
+    if mask_supervisor_id and "Supervisor_ID" in masked.columns:
         masked["Supervisor_ID"] = masked["Supervisor_ID"].apply(lambda v: _flow_id(v, id_suffix))
 
     target_sensitive = [c for c in (sensitive_cols or DEFAULT_SENSITIVE_COLS) if c in raw.columns]
@@ -92,6 +92,7 @@ def build_flow_masked_pair(
         raw_ui[col] = np.where(raw_ui[col].isna(), np.nan, "[PROTECTED]")
 
     crosswalk = pd.DataFrame({
+        "Token_Number": token_numbers,
         "Match_Token": match_tokens,
         "Record_UID": raw["Record_UID"],
         "Raw_Employee_ID": raw["Employee_ID"] if "Employee_ID" in raw.columns else np.nan,
@@ -107,18 +108,16 @@ def build_flow_masked_pair(
             1,
         )
         null_parity = bool((r_s.isna() == m_s.isna()).all())
-
-        if col == "Match_Token":
-            status = "SHARED_MATCH_TOKEN"
+        if col in {"Token_Number", "Match_Token"}:
+            status = "SHARED_MATCH_KEY"
         elif col == "Employee_ID":
-            status = f"FLOW_ID ({id_suffix})"
-        elif col == "Supervisor_ID" and include_supervisor_mask:
-            status = f"FLOW_SUP_ID ({id_suffix})"
+            status = f"ID_PLUS_{id_suffix}"
+        elif col == "Supervisor_ID" and mask_supervisor_id:
+            status = f"SUP_PLUS_{id_suffix}"
         elif col in target_sensitive:
             status = f"MASKED_{sensitive_mode.upper()}"
         else:
             status = "EXACT_PARITY"
-
         proof_rows.append({
             "Column": col,
             "Status": status,
