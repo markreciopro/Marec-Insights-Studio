@@ -2,16 +2,15 @@
 
 import hashlib
 import hmac
-import re
 from typing import Dict, List
 import numpy as np
 import pandas as pd
 
-DEFAULT_ID_COLS = ["Employee_ID", "Supervisor_ID"]
+DEFAULT_KEEP_COLS = ["Record_UID", "Employee_ID", "Supervisor_ID"]
 DEFAULT_SENSITIVE_COLS = ["First_Name", "Last_Name", "Email", "Phone", "SSN_Last4", "DOB"]
 
 
-def _numeric_suffix(value: str, salt: str, digits: int = 6) -> str:
+def _tag(value: str, salt: str, digits: int = 4) -> str:
     digest = hmac.new(
         salt.encode("utf-8"),
         value.encode("utf-8"),
@@ -21,19 +20,11 @@ def _numeric_suffix(value: str, salt: str, digits: int = 6) -> str:
     return f"{num:0{digits}d}"
 
 
-def _enrich_id(value: object, col: str, salt: str, extra_digits: int = 6) -> object:
+def _mask_value(value: object, col: str, salt: str, mode: str = "alias") -> object:
     if pd.isna(value) or str(value).strip() in {"", "None", "nan", "<NA>"}:
         return np.nan
     raw = str(value).strip()
-    suffix = _numeric_suffix(f"{col}:{raw}", salt, digits=extra_digits)
-    return f"{raw}-{suffix}"
-
-
-def _protect_sensitive(value: object, col: str, salt: str, mode: str = "alias") -> object:
-    if pd.isna(value) or str(value).strip() in {"", "None", "nan", "<NA>"}:
-        return np.nan
-    raw = str(value).strip()
-    tag = _numeric_suffix(f"{col}:{raw}", salt, digits=4)
+    tag = _tag(f"{col}:{raw}", salt, digits=4)
 
     if mode == "redact":
         return "PROTECTED"
@@ -52,26 +43,22 @@ def _protect_sensitive(value: object, col: str, salt: str, mode: str = "alias") 
     return f"PROT_{tag}"
 
 
-def apply_enriched_id_mask(
+def keep_id_mask_dataset(
     df: pd.DataFrame,
-    salt: str = "MAREC-ID-ENRICH-2026",
-    id_cols: List[str] | None = None,
+    salt: str = "MAREC-KEEP-ID-2026",
     sensitive_cols: List[str] | None = None,
-    extra_digits: int = 6,
     sensitive_mode: str = "alias",
 ) -> Dict[str, pd.DataFrame]:
     raw = df.reset_index(drop=True).copy()
     if "Record_UID" not in raw.columns:
         raw.insert(0, "Record_UID", [f"REC_{i + 1:05d}" for i in range(len(raw))])
 
-    target_ids = [c for c in (id_cols or DEFAULT_ID_COLS) if c in raw.columns]
     target_sens = [c for c in (sensitive_cols or DEFAULT_SENSITIVE_COLS) if c in raw.columns]
 
+    # Keep IDs and all non-sensitive columns identical; only mask sensitive fields
     masked = raw.copy()
-    for col in target_ids:
-        masked[col] = masked[col].apply(lambda v: _enrich_id(v, col, salt, extra_digits=extra_digits))
     for col in target_sens:
-        masked[col] = masked[col].apply(lambda v: _protect_sensitive(v, col, salt, mode=sensitive_mode))
+        masked[col] = masked[col].apply(lambda v: _mask_value(v, col, salt, mode=sensitive_mode))
 
     raw_ui = raw.copy()
     for col in target_sens:
@@ -82,12 +69,12 @@ def apply_enriched_id_mask(
         r_s, m_s = raw[col], masked[col]
         exact_pct = round(float((r_s.astype("string").fillna("<NA>") == m_s.astype("string").fillna("<NA>")).mean() * 100), 1)
         null_parity = bool((r_s.isna() == m_s.isna()).all())
-        if col in target_ids:
-            status = f"ID_PLUS_{extra_digits}_DIGITS"
+        if col in DEFAULT_KEEP_COLS:
+            status = "ID_KEPT_SAME"
         elif col in target_sens:
-            status = f"PROTECTED_{sensitive_mode.upper()}"
+            status = f"MASKED_{sensitive_mode.upper()}"
         else:
-            status = "UNCHANGED_MATCH"
+            status = "KEPT_SAME"
         proof_rows.append({
             "Column": col,
             "Status": status,
