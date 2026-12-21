@@ -26,12 +26,24 @@ def _hmac_code(value: str, scope: str, salt: str, length: int = 12) -> str:
     ).hexdigest().upper()[:length]
 
 
-def _flow_id(value: object, suffix: str = DEFAULT_ID_SUFFIX) -> object:
+def _normalize_raw_id(value: object) -> object:
     if pd.isna(value) or str(value).strip() in {"", "None", "nan", "<NA>"}:
         return np.nan
-    raw = str(value).strip()
+    return str(value).strip()
+
+
+def _same_number_masked_id(value: object, suffix: str = DEFAULT_ID_SUFFIX) -> object:
+    raw = _normalize_raw_id(value)
+    if pd.isna(raw):
+        return np.nan
+    text = str(raw)
     clean_suffix = (suffix or DEFAULT_ID_SUFFIX).strip()
-    return raw if raw.endswith(clean_suffix) else f"{raw}{clean_suffix}"
+    # Strip any prior trailing suffix so re-runs never double-stack "MaskMask"
+    if clean_suffix and text.lower().endswith(clean_suffix.lower()):
+        base = text[: -len(clean_suffix)]
+    else:
+        base = text
+    return f"{base}{clean_suffix}"
 
 
 def _mask_sensitive(value: object, col: str, salt: str, mode: str = "token") -> object:
@@ -59,6 +71,9 @@ def build_full_sheet_masked_pair(
     if "Record_UID" not in raw.columns:
         raw.insert(0, "Record_UID", [f"REC_{i + 1:05d}" for i in range(len(raw))])
 
+    if "Employee_ID" in raw.columns:
+        raw["Employee_ID"] = raw["Employee_ID"].apply(_normalize_raw_id)
+
     emp_series = raw["Employee_ID"].astype(str) if "Employee_ID" in raw.columns else pd.Series([""] * len(raw))
     token_numbers = [i + 1 for i in range(len(raw))]
     match_tokens = [
@@ -70,12 +85,12 @@ def build_full_sheet_masked_pair(
     cleaned_raw.insert(1, "Token_Number", token_numbers)
     cleaned_raw.insert(2, "Match_Token", match_tokens)
 
-    # Explicitly keep Employee_ID on the flow-ID path (never run through MASK_ PII tokenizer)
+    # Same number flow: raw stays E1196, masked becomes E1196Mask
     masked = cleaned_raw.copy()
     if "Employee_ID" in masked.columns:
-        masked["Employee_ID"] = masked["Employee_ID"].apply(lambda v: _flow_id(v, id_suffix))
+        masked["Employee_ID"] = masked["Employee_ID"].apply(lambda v: _same_number_masked_id(v, id_suffix))
     if mask_supervisor_id and "Supervisor_ID" in masked.columns:
-        masked["Supervisor_ID"] = masked["Supervisor_ID"].apply(lambda v: _flow_id(v, id_suffix))
+        masked["Supervisor_ID"] = masked["Supervisor_ID"].apply(lambda v: _same_number_masked_id(v, id_suffix))
 
     target_sensitive = [c for c in (sensitive_cols or DEFAULT_SENSITIVE_COLS) if c in raw.columns and c != "Employee_ID"]
     for col in target_sensitive:
@@ -105,9 +120,9 @@ def build_full_sheet_masked_pair(
         if col in {"Token_Number", "Match_Token"}:
             status = "SHARED_MATCH_KEY"
         elif col == "Employee_ID":
-            status = f"FLOW_ID_{id_suffix}"
+            status = f"SAME_NUM_PLUS_{id_suffix}"
         elif col == "Supervisor_ID" and mask_supervisor_id:
-            status = f"FLOW_SUP_{id_suffix}"
+            status = f"SUP_SAME_NUM_PLUS_{id_suffix}"
         elif col in target_sensitive:
             status = f"MASKED_{sensitive_mode.upper()}"
         else:
