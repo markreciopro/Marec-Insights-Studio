@@ -58,12 +58,29 @@ def _entity_token(value: object, prefix: str, salt: str) -> object:
     return f"{prefix}_{_hmac_code(str(value).strip(), f'REL:{prefix}', salt, length=10)}"
 
 
-def build_cleaned_token_pair(
+def _organize_columns(
+    df: pd.DataFrame,
+    id_cols: List[str],
+    sensitive_cols: List[str],
+    sort_operational: bool = True,
+) -> pd.DataFrame:
+    key_order = [c for c in ["Record_UID", "Token_Code", "Entity_Token", "Supervisor_Token"] if c in df.columns]
+    ids_ordered = [c for c in id_cols if c in df.columns and c not in key_order]
+    sens_ordered = [c for c in sensitive_cols if c in df.columns and c not in key_order and c not in ids_ordered]
+    used = set(key_order) | set(ids_ordered) | set(sens_ordered)
+    operational = [c for c in df.columns if c not in used]
+    if sort_operational:
+        operational = sorted(operational, key=str.lower)
+    return df[key_order + ids_ordered + operational + sens_ordered].copy()
+
+
+def build_organized_token_pair(
     df: pd.DataFrame,
     salt: str | None = None,
     id_cols: List[str] | None = None,
     sensitive_cols: List[str] | None = None,
     mask_mode: str = "mask",
+    organize_columns: bool = True,
 ) -> Dict[str, object]:
     effective_salt = resolve_salt(salt)
     raw = df.reset_index(drop=True).copy()
@@ -108,7 +125,7 @@ def build_cleaned_token_pair(
         insert_at = 3 if has_emp else 2
         cleaned_raw.insert(insert_at, "Supervisor_Token", supervisor_tokens)
 
-    # Identical IDs + shared Token_Code across both cleaned sheets; mask all sensitive fields
+    # Identical IDs + shared Token_Code across both sheets; mask all sensitive fields
     cleaned_masked = cleaned_raw.copy()
     for col in target_sensitive:
         cleaned_masked[col] = cleaned_masked[col].apply(
@@ -118,6 +135,11 @@ def build_cleaned_token_pair(
     raw_ui = cleaned_raw.copy()
     for col in target_sensitive:
         raw_ui[col] = np.where(raw_ui[col].isna(), np.nan, "[PROTECTED]")
+
+    if organize_columns:
+        cleaned_raw = _organize_columns(cleaned_raw, target_ids, target_sensitive, sort_operational=True)
+        raw_ui = _organize_columns(raw_ui, target_ids, target_sensitive, sort_operational=True)
+        cleaned_masked = _organize_columns(cleaned_masked, target_ids, target_sensitive, sort_operational=True)
 
     bridge = pd.DataFrame({
         "Token_Code": token_codes,
@@ -140,7 +162,7 @@ def build_cleaned_token_pair(
             "Join_Key": "Entity_Token",
             "Cardinality": "Many : 1",
             "Cross_Filter": "Single",
-            "Purpose": "Relate multi-table HRIS, payroll, and scheduling models",
+            "Purpose": "Relate HRIS, payroll, attendance, and scheduling tables",
         },
         {
             "Fact_Or_View": "Cleaned_Masked <-> Self_Hierarchy",

@@ -5,12 +5,12 @@ import streamlit as st
 from marec_privacy_engine import (
     DEFAULT_ID_COLS,
     DEFAULT_SENSITIVE_COLS,
-    build_cleaned_token_pair,
+    build_organized_token_pair,
 )
 
-ENGINE_BUILD = "2026-12-20-SAME-ID-CLEAN-TOKEN-V7"
+ENGINE_BUILD = "2026-12-20-ORG-SAME-ID-TOKEN-V8"
 
-st.set_page_config(page_title="Marec Insights Studio — Same-ID Token Match", layout="wide")
+st.set_page_config(page_title="Marec Insights Studio — Organized Token Match", layout="wide")
 st.title("Marec Insights Studio")
 st.caption(f"Founded by Mark Anthony Recio · Revenue up, labor down. This is the goal. · Build: {ENGINE_BUILD}")
 
@@ -23,6 +23,7 @@ with st.sidebar:
     st.markdown("[marec.site](https://marec.site) · LinkedIn")
     st.divider()
 
+    organize_cols = st.checkbox("Organize columns (Keys -> IDs -> Ops -> PII)", value=True)
     mask_mode = st.selectbox("Sensitive field masking", ["mask", "suppress", "redact"], index=0)
     salt = st.text_input("Token salt (env: MAREC_HMAC_SALT)", value="", type="password")
     show_all_rows = st.checkbox("Show full highlighted spreadsheet", value=True)
@@ -89,12 +90,13 @@ if uploaded is not None:
     with c_sel3:
         search_term = st.text_input("Filter rows (Token_Code, ID, Dept)", value="").strip().lower()
 
-    out = build_cleaned_token_pair(
+    out = build_organized_token_pair(
         df=df,
         salt=salt or None,
         id_cols=id_cols,
         sensitive_cols=sensitive_cols,
         mask_mode=mask_mode,
+        organize_columns=organize_cols,
     )
     cleaned_raw = out["cleaned_raw"]
     raw_ui = out["raw_ui"]
@@ -141,10 +143,10 @@ if uploaded is not None:
     with tab_grid:
         left, right = st.columns(2)
         with left:
-            st.subheader(f"Cleaned Raw ({len(raw_view)} x {len(raw_view.columns)})")
+            st.subheader(f"Cleaned & Organized Raw ({len(raw_view)} x {len(raw_view.columns)})")
             st.markdown(render_highlighted_table(raw_view, target_ids, target_sens), unsafe_allow_html=True)
         with right:
-            st.subheader(f"Cleaned Masked ({len(masked_view)} x {len(masked_view.columns)})")
+            st.subheader(f"Cleaned & Organized Masked ({len(masked_view)} x {len(masked_view.columns)})")
             st.markdown(render_highlighted_table(masked_view, target_ids, target_sens), unsafe_allow_html=True)
 
     with tab_model:
@@ -163,14 +165,14 @@ if uploaded is not None:
         st.download_button(
             "Cleaned Raw CSV",
             cleaned_raw.to_csv(index=False).encode("utf-8"),
-            f"{stem}_cleaned_raw_token.csv",
+            f"{stem}_cleaned_organized_raw_token.csv",
             "text/csv",
         )
     with c_dl2:
         st.download_button(
             "Cleaned Masked CSV",
             cleaned_masked.to_csv(index=False).encode("utf-8"),
-            f"{stem}_cleaned_masked_token.csv",
+            f"{stem}_cleaned_organized_masked_token.csv",
             "text/csv",
         )
     with c_dl3:
@@ -183,8 +185,8 @@ if uploaded is not None:
     with c_dl4:
         buf = BytesIO()
         with pd.ExcelWriter(buf, engine="openpyxl") as writer:
-            cleaned_raw.to_excel(writer, sheet_name="Cleaned_Raw", index=False)
-            cleaned_masked.to_excel(writer, sheet_name="Cleaned_Masked", index=False)
+            cleaned_raw.to_excel(writer, sheet_name="Cleaned_Organized_Raw", index=False)
+            cleaned_masked.to_excel(writer, sheet_name="Cleaned_Organized_Masked", index=False)
             relationships.to_excel(writer, sheet_name="Model_Relationships", index=False)
             proof.to_excel(writer, sheet_name="Match_Proof", index=False)
             if include_bridge:
@@ -196,6 +198,6 @@ if uploaded is not None:
         st.download_button(
             "Full Workbook (.xlsx)",
             buf.getvalue(),
-            f"{stem}_cleaned_token_workbook.xlsx",
+            f"{stem}_organized_token_workbook.xlsx",
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         )
