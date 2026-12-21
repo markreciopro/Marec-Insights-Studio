@@ -35,8 +35,8 @@ DEPT_MAP = {
     "fd": "Front Desk",
     "engineering": "Engineering",
     "maintenance eng.": "Engineering",
-    "banquet": "Banquets & Events",
     "banquets": "Banquets & Events",
+    "banquet": "Banquets & Events",
     "events/banquets": "Banquets & Events",
 }
 
@@ -58,6 +58,7 @@ UNION_MAP = {
     "": "Unknown",
 }
 
+DEFAULT_PK_COLS = ["Employee_ID"]
 DEFAULT_PII_COLS = [
     "Employee_ID",
     "First_Name",
@@ -68,26 +69,21 @@ DEFAULT_PII_COLS = [
     "Phone",
     "Pay_Rate",
 ]
+PUBLIC_DROP_COLS = {"First_Name", "Last_Name", "SSN_Last4", "DOB", "Email", "Phone", "Pay_Rate", "Job_Title", "Hire_Date"}
 
-HIGH_RISK_SUPPRESS_COLS = {"SSN_Last4", "DOB", "Email", "Phone", "Pay_Rate"}
 
-
-def _hmac_hex(value: object, prefix: str, salt: str, length: int = 12) -> str:
+def _hmac_token(value: object, prefix: str, salt: str, length: int = 12) -> object:
+    if pd.isna(value) or str(value).strip() in {"", "None", "nan", "<NA>"}:
+        return np.nan
     raw = str(value).strip()
-    return hmac.new(
+    if raw.startswith(("PK_", "MASK_")):
+        return raw
+    digest = hmac.new(
         salt.encode("utf-8"),
         f"{prefix}:{raw}".encode("utf-8"),
         hashlib.sha256,
     ).hexdigest()[:length].upper()
-
-
-def _token(value: object, prefix: str, salt: str) -> object:
-    if pd.isna(value) or str(value).strip() in {"", "None", "nan", "<NA>"}:
-        return np.nan
-    raw = str(value).strip()
-    if raw.startswith("MASK_"):
-        return raw
-    return f"MASK_{_hmac_hex(raw, prefix, salt, length=12)}"
+    return f"{prefix}_{digest}"
 
 
 def _norm_lookup(series: pd.Series, mapping: Dict[str, str], fallback: str = "Unknown") -> pd.Series:
@@ -97,15 +93,11 @@ def _norm_lookup(series: pd.Series, mapping: Dict[str, str], fallback: str = "Un
         .str.lower()
         .str.replace(r"\s+", " ", regex=True)
     )
-    mapped = cleaned.map(mapping)
-    return mapped.fillna(series.astype("string").str.strip().str.title()).fillna(fallback)
+    return cleaned.map(mapping).fillna(series.astype("string").str.strip().str.title()).fillna(fallback)
 
 
 def _pay_band(series: pd.Series) -> pd.Series:
-    nums = pd.to_numeric(
-        series.astype("string").str.replace(r"[$,]", "", regex=True),
-        errors="coerce",
-    )
+    nums = pd.to_numeric(series.astype("string").str.replace(r"[$,]", "", regex=True), errors="coerce")
     return pd.cut(
         nums,
         bins=[-np.inf, 20, 30, 40, 60, np.inf],
@@ -113,182 +105,114 @@ def _pay_band(series: pd.Series) -> pd.Series:
     ).astype("string").fillna("Unknown")
 
 
-def _is_missing(val: object) -> bool:
-    if val is None or pd.isna(val):
-        return True
-    return str(val).strip() in {"", "None", "nan", "<NA>"}
+def _tenure_band(series: pd.Series) -> pd.Series:
+    dt = pd.to_datetime(series, errors="coerce")
+    yrs = (pd.Timestamp.today().normalize() - dt).dt.days / 365.25
+    return pd.cut(
+        yrs,
+        bins=[-np.inf, 1, 3, 5, 10, np.inf],
+        labels=["<1 yr", "1-3 yrs", "3-5 yrs", "5-10 yrs", "10+ yrs"],
+    ).astype("string").fillna("Unknown")
 
 
-def build_match_summary(
-    clean_raw: pd.DataFrame,
-    masked_df: pd.DataFrame,
-    pii_cols: List[str],
-) -> Tuple[List[str], pd.DataFrame]:
-    shared_cols = [c for c in clean_raw.columns if c in masked_df.columns]
-    exact_cols, token_cols, null_cols = [], [], []
-    rows = []
-
-    for col in shared_cols:
-        c_s = clean_raw[col].reset_index(drop=True)
-        m_s = masked_df[col].reset_index(drop=True)
-        c_na = c_s.map(_is_missing)
-        m_na = m_s.map(_is_missing)
-        null_ok = bool((c_na == m_na).all())
-        if null_ok:
-            null_cols.append(col)
-
-        c_cmp = c_s.astype("string").fillna("<NA>")
-        m_cmp = m_s.astype("string").fillna("<NA>")
-        exact_pct = round(float((c_cmp == m_cmp).mean() * 100), 1)
-
-        m_non_null = m_s[~m_na].astype(str)
-        tok_pct = round(float(m_non_null.str.startswith("MASK_").mean() * 100), 1) if len(m_non_null) else 0.0
-        r_uniq = int(c_s[~c_na].astype(str).nunique())
-        m_uniq = int(m_non_null.nunique())
-        repeats = int((m_non_null.value_counts() > 1).sum()) if len(m_non_null) else 0
-
-        if col in {"Record_UID", "Record_Hash"} and exact_pct == 100.0:
-            match_type = "AUDIT_KEY_EXACT"
-            exact_cols.append(col)
-        elif col in pii_cols and len(m_non_null) > 0 and tok_pct == 100.0:
-            match_type = "HMAC_COHORT_MATCH"
-            token_cols.append(col)
-        elif col in HIGH_RISK_SUPPRESS_COLS and len(m_non_null) > 0 and (m_non_null == "SUPPRESSED").all():
-            match_type = "SUPPRESSED_PROTECTED"
-        elif exact_pct == 100.0:
-            match_type = "EXACT_VALUE_MATCH"
-            exact_cols.append(col)
-        elif null_ok:
-            match_type = "NULL_AND_SCHEMA_MATCH"
-        else:
-            match_type = "PARTIAL_DIFF"
-
-        rows.append({
-            "Column": col,
-            "Match_Type": match_type,
-            "Exact_Match_Pct": exact_pct,
-            "MASK_Token_Pct": tok_pct,
-            "Null_Parity": null_ok,
-            "Raw_Unique": r_uniq,
-            "Masked_Unique": m_uniq,
-            "Repeat_Cohorts": repeats,
-        })
-
-    bullets = [
-        f"Audit key lock: `Record_UID` and `Record_Hash` match 100% across {len(masked_df)} rows.",
-        f"Exact value matches ({len(exact_cols)}): {', '.join(exact_cols) if exact_cols else 'None'}.",
-        f"HMAC token-mapped columns ({len(token_cols)}): {', '.join(token_cols) if token_cols else 'None'}.",
-        f"Null-position parity: {len(null_cols)}/{len(shared_cols)} shared columns align row-for-row.",
-    ]
-    return bullets, pd.DataFrame(rows)
-
-
-def prepare_audit_views(
+def build_public_masked_package(
     df: pd.DataFrame,
     salt: str,
+    pk_cols: List[str] | None = None,
     pii_cols: List[str] | None = None,
-    add_tenure_band: bool = True,
-    public_safe: bool = True,
+    public_chat_safe: bool = True,
 ) -> Dict[str, object]:
-    raw_df = df.reset_index(drop=True).copy()
-    clean_raw = raw_df.copy()
-    masked_df = raw_df.copy()
-    pii_target = [c for c in (pii_cols or DEFAULT_PII_COLS) if c in raw_df.columns]
+    raw = df.reset_index(drop=True).copy()
+    cleaned_raw = raw.copy()
 
-    emp_series = raw_df["Employee_ID"].astype(str) if "Employee_ID" in raw_df.columns else pd.Series([""] * len(raw_df))
-    record_uids = [f"REC_{i + 1:05d}" for i in range(len(raw_df))]
-    record_hashes = [
-        f"AUD_{_hmac_hex(f'{i}|{emp_series.iat[i]}', 'AUDIT', salt, length=10)}"
-        for i in range(len(raw_df))
-    ]
-    for target in (clean_raw, masked_df):
-        target.insert(0, "Record_Hash", record_hashes)
-        target.insert(0, "Record_UID", record_uids)
+    pk_target = [c for c in (pk_cols or DEFAULT_PK_COLS) if c in raw.columns]
+    pii_target = [c for c in (pii_cols or DEFAULT_PII_COLS) if c in raw.columns]
 
-    for target in (clean_raw, masked_df):
-        if "Property" in target.columns:
-            target["Property_Clean"] = _norm_lookup(target["Property"], PROP_MAP, "Unknown")
-        if "Department" in target.columns:
-            target["Department"] = _norm_lookup(target["Department"], DEPT_MAP, "Unassigned")
-        if "FTE_Status" in target.columns:
-            target["FTE_Status"] = _norm_lookup(target["FTE_Status"], FTE_MAP, "Unknown")
-        if "Union_Member" in target.columns:
-            target["Union_Member"] = _norm_lookup(target["Union_Member"], UNION_MAP, "Unknown")
-        if "Pay_Rate" in target.columns and "Pay_Band" not in target.columns:
-            target["Pay_Band"] = _pay_band(target["Pay_Rate"])
-        if add_tenure_band and "Hire_Date" in target.columns:
-            hire_dt = pd.to_datetime(target["Hire_Date"], errors="coerce")
-            yrs = (pd.Timestamp.today().normalize() - hire_dt).dt.days / 365.25
-            target["Tenure_Band"] = pd.cut(
-                yrs,
-                bins=[-np.inf, 1, 3, 5, 10, np.inf],
-                labels=["<1 yr", "1-3 yrs", "3-5 yrs", "5-10 yrs", "10+ yrs"],
-            ).astype("string").fillna("Unknown")
+    # 1. Canonicalize Cleaned Raw
+    if "Property" in cleaned_raw.columns:
+        cleaned_raw["Property_Clean"] = _norm_lookup(cleaned_raw["Property"], PROP_MAP, "Unknown")
+    if "Department" in cleaned_raw.columns:
+        cleaned_raw["Department"] = _norm_lookup(cleaned_raw["Department"], DEPT_MAP, "Unassigned")
+    if "FTE_Status" in cleaned_raw.columns:
+        cleaned_raw["FTE_Status"] = _norm_lookup(cleaned_raw["FTE_Status"], FTE_MAP, "Unknown")
+    if "Union_Member" in cleaned_raw.columns:
+        cleaned_raw["Union_Member"] = _norm_lookup(cleaned_raw["Union_Member"], UNION_MAP, "Unknown")
+    if "Pay_Rate" in cleaned_raw.columns and "Pay_Band" not in cleaned_raw.columns:
+        cleaned_raw["Pay_Band"] = _pay_band(cleaned_raw["Pay_Rate"])
+    if "Hire_Date" in cleaned_raw.columns and "Tenure_Band" not in cleaned_raw.columns:
+        cleaned_raw["Tenure_Band"] = _tenure_band(cleaned_raw["Hire_Date"])
 
+    record_uids = [f"REC_{i + 1:05d}" for i in range(len(cleaned_raw))]
+    cleaned_raw.insert(0, "Record_UID", record_uids)
+
+    # 2. Build Public / AI-Chat Safe Masked Copy
+    masked = cleaned_raw.copy()
+    for col in pk_target:
+        masked[col] = masked[col].apply(lambda v: _hmac_token(v, "PK", salt))
     for col in pii_target:
-        prefix = re.sub(r"[^A-Za-z0-9]", "", col)[:4].upper() or "TOK"
-        if public_safe and col in HIGH_RISK_SUPPRESS_COLS:
-            masked_df[col] = np.where(clean_raw[col].isna(), np.nan, "SUPPRESSED")
+        if col in pk_target:
+            continue
+        prefix = re.sub(r"[^A-Za-z0-9]", "", col)[:4].upper() or "MASK"
+        masked[col] = masked[col].apply(lambda v: _hmac_token(v, prefix, salt))
+
+    if "Supervisor_ID" in masked.columns:
+        masked["Supervisor_ID"] = masked["Supervisor_ID"].apply(lambda v: _hmac_token(v, "SUP", salt))
+
+    if public_chat_safe:
+        drop_these = [c for c in PUBLIC_DROP_COLS if c in masked.columns and c not in pk_target]
+        masked = masked.drop(columns=drop_these)
+
+    # 3. Protected Raw view for UI display (never leaks raw PII in public mode)
+    protected_raw_view = cleaned_raw.copy()
+    if public_chat_safe:
+        for c in set(pii_target) | PUBLIC_DROP_COLS:
+            if c in protected_raw_view.columns:
+                protected_raw_view[c] = np.where(protected_raw_view[c].isna(), np.nan, "[PROTECTED]")
+
+    # 4. Local Crosswalk Vault (offline client re-identification only)
+    vault_rows = {"Record_UID": record_uids}
+    for col in pk_target:
+        vault_rows[f"Public_PK_{col}"] = masked[col] if col in masked.columns else [
+            _hmac_token(v, "PK", salt) for v in cleaned_raw[col]
+        ]
+        vault_rows[f"Raw_{col}_LOCAL_ONLY"] = cleaned_raw[col]
+    vault_df = pd.DataFrame(vault_rows)
+
+    # 5. Match & Parity Proof Table
+    proof_rows = []
+    for col in cleaned_raw.columns:
+        r_s = cleaned_raw[col]
+        in_masked = col in masked.columns
+        m_s = masked[col] if in_masked else pd.Series([np.nan] * len(cleaned_raw))
+        r_na = r_s.isna()
+        m_na = m_s.isna()
+        null_parity = bool((r_na == m_na).all())
+
+        if col == "Record_UID":
+            status, note = "EXACT_AUDIT_KEY", "100% row-order parity"
+        elif col in pk_target and in_masked:
+            status, note = "TOKENIZED_PK", "Deterministic PK_* join key for public/AI use"
+        elif in_masked and str(m_s.dropna().iloc[0] if not m_s.dropna().empty else "").startswith(("PK_", "MASK_", "SUP_")):
+            status, note = "TOKENIZED_ATTR", "HMAC-masked cohort attribute"
+        elif in_masked:
+            exact_pct = round(float((r_s.astype("string").fillna("<NA>") == m_s.astype("string").fillna("<NA>")).mean() * 100), 1)
+            status, note = "EXACT_DIM_MATCH", f"{exact_pct}% identical canonical values"
         else:
-            masked_df[col] = masked_df[col].apply(lambda v: _token(v, prefix, salt))
+            status, note = "DROPPED_FOR_PUBLIC", "Removed from public/AI export"
 
-    if "Supervisor_ID" in masked_df.columns:
-        masked_df["Supervisor_ID"] = masked_df["Supervisor_ID"].apply(lambda v: _token(v, "SUP", salt))
-
-    # Align column order across both tables so scrolling/comparison stays relevant
-    ordered_cols = ["Record_UID", "Record_Hash"]
-    for c in ["Department", "Property_Clean", "FTE_Status", "Union_Member", "Tenure_Band", "Pay_Band"]:
-        if c in clean_raw.columns and c in masked_df.columns and c not in ordered_cols:
-            ordered_cols.append(c)
-    for c in clean_raw.columns:
-        if c in masked_df.columns and c not in ordered_cols:
-            ordered_cols.append(c)
-
-    clean_raw = clean_raw[ordered_cols]
-    masked_df = masked_df[ordered_cols]
-
-    # Add a unified Match_Relevance badge on every row
-    emp_tok_col = "Employee_ID" if "Employee_ID" in masked_df.columns else None
-    relevance_tags = []
-    for i in range(len(masked_df)):
-        if emp_tok_col and str(masked_df.at[i, emp_tok_col]).startswith("MASK_"):
-            cnt = int((masked_df[emp_tok_col] == masked_df.at[i, emp_tok_col]).sum())
-            tag = f"COHORT_JOIN ({cnt}x)" if cnt > 1 else "1:1_EXACT_LINK"
-        else:
-            tag = "DIM_PARITY_ONLY"
-        relevance_tags.append(tag)
-    clean_raw.insert(2, "Match_Relevance", relevance_tags)
-    masked_df.insert(2, "Match_Relevance", relevance_tags)
-
-    crosswalk_cols = {"Record_UID": record_uids, "Record_Hash": record_hashes, "Match_Relevance": relevance_tags}
-    for key_col in ["Employee_ID", "Supervisor_ID", "First_Name", "Last_Name"]:
-        if key_col in clean_raw.columns and key_col in masked_df.columns:
-            crosswalk_cols[f"Masked_{key_col}"] = masked_df[key_col]
-            crosswalk_cols[f"Raw_{key_col}_LOCAL_ONLY"] = (
-                "[LOCKED_IN_PUBLIC_MODE]" if public_safe else clean_raw[key_col]
-            )
-    crosswalk_df = pd.DataFrame(crosswalk_cols)
-
-    cohort_rows = []
-    for col in [c for c in ["Employee_ID", "Supervisor_ID", "First_Name", "Last_Name"] if c in masked_df.columns]:
-        vc = masked_df[col].dropna().value_counts()
-        for tok, cnt in vc[vc > 1].head(10).items():
-            uids = masked_df.loc[masked_df[col] == tok, "Record_UID"].tolist()
-            cohort_rows.append({
-                "Column": col,
-                "Masked_Token": tok,
-                "Rows_Matched": int(cnt),
-                "Record_UIDs": ", ".join(uids[:6]),
-            })
-    cohort_df = pd.DataFrame(cohort_rows)
-
-    bullets, match_summary_df = build_match_summary(clean_raw, masked_df, pii_target)
+        proof_rows.append({
+            "Column": col,
+            "Status": status,
+            "Null_Parity": null_parity,
+            "Raw_Unique": int(r_s.dropna().nunique()),
+            "Masked_Unique": int(m_s.dropna().nunique()) if in_masked else 0,
+            "Notes": note,
+        })
 
     return {
-        "clean_raw": clean_raw,
-        "masked_df": masked_df,
-        "crosswalk_df": crosswalk_df,
-        "cohort_df": cohort_df,
-        "match_summary_df": match_summary_df,
-        "bullets": bullets,
+        "cleaned_raw": cleaned_raw,
+        "protected_raw_view": protected_raw_view,
+        "masked_public": masked,
+        "vault_df": vault_df,
+        "proof_df": pd.DataFrame(proof_rows),
     }

@@ -1,11 +1,9 @@
 ﻿from io import BytesIO
-import html
 import pandas as pd
 import streamlit as st
-from marec_privacy_engine import DEFAULT_PII_COLS, HIGH_RISK_SUPPRESS_COLS, prepare_audit_views
-from marec_code_export import render_code_exporter
+from marec_privacy_engine import DEFAULT_PII_COLS, DEFAULT_PK_COLS, build_public_masked_package
 
-st.set_page_config(page_title="Marec Insights Studio — Unified Parity", layout="wide")
+st.set_page_config(page_title="Marec Insights Studio — Public Masked PK", layout="wide")
 st.title("Marec Insights Studio")
 st.caption("Founded by Mark Anthony Recio · Revenue up, labor down. This is the goal.")
 
@@ -13,103 +11,48 @@ with st.sidebar:
     st.markdown("**Mark Anthony Recio, MBA**")
     st.caption("mark.recio@marec.site · (702) 695-8470")
     st.divider()
-    release_mode = st.radio("Audience mode", ["Public / AI-Chat Safe", "Local Restricted"], index=0)
-    salt = st.text_input("Masking salt (local vault)", value="MAREC-LOCAL-SALT-2026", type="password")
-    add_tenure_band = st.checkbox("Add Tenure_Band", value=True)
-    inspect_rows = st.slider("Rows to inspect", 5, 40, 12)
+    public_chat_safe = st.checkbox("Public / AI-Chat Safe (drop direct PII)", value=True)
+    salt = st.text_input("Private HMAC salt (keep offline)", value="MAREC-PUBLIC-PK-2026", type="password")
+    inspect_rows = st.slider("Rows to inspect", 5, 50, 15)
 
-is_public = release_mode.startswith("Public")
 uploaded = st.file_uploader("Upload Excel (.xlsx/.xls) or CSV", type=["xlsx", "xls", "csv"])
 
 if uploaded is not None:
-    is_csv = uploaded.name.lower().endswith(".csv")
-    raw_sheets = {uploaded.name[:31]: pd.read_csv(uploaded)} if is_csv else pd.read_excel(uploaded, sheet_name=None)
-    all_cols = sorted({c for df in raw_sheets.values() for c in df.columns})
-    selected_pii = st.multiselect("Columns to mask", all_cols, default=[c for c in DEFAULT_PII_COLS if c in all_cols])
+    df = pd.read_csv(uploaded) if uploaded.name.lower().endswith(".csv") else pd.read_excel(uploaded)
+    cols = list(df.columns)
+    pk_cols = st.multiselect("Primary key columns to tokenize (PK_*)", cols, default=[c for c in DEFAULT_PK_COLS if c in cols])
+    pii_cols = st.multiselect("Sensitive columns to protect", cols, default=[c for c in DEFAULT_PII_COLS if c in cols])
 
-    results = {}
-    for tab, df in raw_sheets.items():
-        results[tab] = prepare_audit_views(
-            df=df,
-            salt=salt,
-            pii_cols=selected_pii,
-            add_tenure_band=add_tenure_band,
-            public_safe=is_public,
-        )
+    pkg = build_public_masked_package(df, salt=salt, pk_cols=pk_cols, pii_cols=pii_cols, public_chat_safe=public_chat_safe)
 
-    active_tab = st.selectbox("Active tab", list(results.keys()))
-    res = results[active_tab]
-    c_df = res["clean_raw"].head(inspect_rows)
-    m_df = res["masked_df"].head(inspect_rows)
+    st.subheader("1. Match & Protection Proof")
+    st.dataframe(pkg["proof_df"], use_container_width=True)
 
-    st.subheader("1. Match & Relevance Summary")
-    for line in res["bullets"]:
-        st.markdown(f"- {line}")
-
-    cols = [c for c in c_df.columns if c in m_df.columns][:8]
     left, right = st.columns(2)
-
-    def _render_table(frame: pd.DataFrame, title: str, is_clean: bool) -> None:
-        hdr = "".join(
-            f"<th style='padding:6px 8px;border:1px solid #334155;background:#0f172a;color:#00f5d4;text-align:left;'>{html.escape(str(c))}</th>"
-            for c in cols
-        )
-        trs = []
-        for r in range(len(frame)):
-            tds = []
-            for c in cols:
-                val = frame.iat[r, frame.columns.get_loc(c)]
-                txt = "NULL" if pd.isna(val) else str(val)
-                if c in {"Record_UID", "Record_Hash", "Match_Relevance"}:
-                    bg, fg = "#0f172a", "#00f5d4"
-                elif is_clean and is_public and (c in selected_pii or c in HIGH_RISK_SUPPRESS_COLS):
-                    txt, bg, fg = "[REDACTED]", "#450a0a", "#fecaca"
-                elif str(val).startswith("MASK_"):
-                    bg, fg = "#172554", "#bfdbfe"
-                elif txt == "SUPPRESSED":
-                    bg, fg = "#451a03", "#fde68a"
-                else:
-                    bg, fg = "#064e3b", "#a7f3d0"
-                tds.append(f"<td style='padding:6px 8px;border:1px solid #334155;background:{bg};color:{fg};'>{html.escape(txt)}</td>")
-            trs.append(f"<tr>{''.join(tds)}</tr>")
-        st.markdown(f"**{title}**")
-        st.markdown(
-            "<div style='overflow-x:auto;max-height:420px;border-radius:8px;border:1px solid #334155;'>"
-            "<table style='border-collapse:collapse;width:100%;font-size:12px;'>"
-            f"<thead><tr>{hdr}</tr></thead><tbody>{''.join(trs)}</tbody></table></div>",
-            unsafe_allow_html=True,
-        )
-
     with left:
-        _render_table(c_df, "Cleaned Raw (Aligned & Protected)", is_clean=True)
+        st.markdown("### Cleaned Raw (Protected UI View)")
+        st.dataframe(pkg["protected_raw_view"].head(inspect_rows), use_container_width=True)
     with right:
-        _render_table(m_df, "Masked Copy (Aligned & Analysis-Ready)", is_clean=False)
-
-    st.subheader("2. Column Match Proof & Cohort Joins")
-    st.dataframe(res["match_summary_df"], use_container_width=True)
-    if not res["cohort_df"].empty:
-        st.dataframe(res["cohort_df"], use_container_width=True)
-
-    st.subheader("3. Local Crosswalk Vault (Client Re-Identification)")
-    st.dataframe(res["crosswalk_df"].head(inspect_rows), use_container_width=True)
+        st.markdown("### Public Masked Dataset (Safe for Open Source & AI Chat)")
+        st.dataframe(pkg["masked_public"].head(inspect_rows), use_container_width=True)
 
     stem = uploaded.name.rsplit(".", 1)[0]
-    export_name = f"{stem}_Unified_Audit.{'csv' if is_csv else 'xlsx'}"
-    buf = BytesIO()
-    with pd.ExcelWriter(buf, engine="openpyxl") as writer:
-        for tab, r_data in results.items():
-            r_data["masked_df"].to_excel(writer, sheet_name=tab[:31], index=False)
-        res["match_summary_df"].to_excel(writer, sheet_name="Match_Summary", index=False)
-        res["cohort_df"].to_excel(writer, sheet_name="Cohort_Proof", index=False)
-        if not is_public:
-            res["crosswalk_df"].to_excel(writer, sheet_name="Local_Crosswalk_Vault", index=False)
-
     st.download_button(
-        "Download Unified Audit Workbook (.xlsx)",
-        buf.getvalue(),
-        export_name,
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "Download Public Masked CSV (AI-Chat Safe)",
+        pkg["masked_public"].to_csv(index=False).encode("utf-8"),
+        f"{stem}_public_masked_pk.csv",
+        "text/csv",
     )
 
-    masked_only = {tab: r_data["masked_df"] for tab, r_data in results.items()}
-    render_code_exporter(export_name, masked_only, st)
+    if not public_chat_safe:
+        buf = BytesIO()
+        with pd.ExcelWriter(buf, engine="openpyxl") as writer:
+            pkg["masked_public"].to_excel(writer, sheet_name="Public_Masked", index=False)
+            pkg["proof_df"].to_excel(writer, sheet_name="Match_Proof", index=False)
+            pkg["vault_df"].to_excel(writer, sheet_name="Local_Crosswalk_Vault", index=False)
+        st.download_button(
+            "Download Restricted Workbook + Local Vault (.xlsx)",
+            buf.getvalue(),
+            f"{stem}_restricted_vault.xlsx",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
