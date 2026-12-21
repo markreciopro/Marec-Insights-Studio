@@ -7,219 +7,116 @@ from typing import Dict, List
 import numpy as np
 import pandas as pd
 
-PROP_MAP = {
-    "grand palms resort": "Grand Palms Resort",
-    "grand palms rsrt": "Grand Palms Resort",
-    "desert crest hotel": "Desert Crest Hotel",
-    "desert crest htl": "Desert Crest Hotel",
-    "sapphire bay casino resort": "Sapphire Bay Casino Resort",
-    "sapphire bay casino rsrt": "Sapphire Bay Casino Resort",
-}
-
-DEPT_MAP = {
-    "security": "Security",
-    "guest services": "Guest Services",
-    "concierge/guest svcs": "Guest Services",
-    "food & beverage": "Food & Beverage",
-    "food and beverage": "Food & Beverage",
-    "f&b": "Food & Beverage",
-    "fnb": "Food & Beverage",
-    "casino operations": "Casino Operations",
-    "casinoops": "Casino Operations",
-    "casino ops": "Casino Operations",
-    "housekeeping": "Housekeeping",
-    "house keeping": "Housekeeping",
-    "hskp": "Housekeeping",
-    "front desk": "Front Desk",
-    "frontdesk": "Front Desk",
-    "fd": "Front Desk",
-    "engineering": "Engineering",
-    "maintenance eng.": "Engineering",
-    "banquet": "Banquets & Events",
-    "banquets": "Banquets & Events",
-    "events/banquets": "Banquets & Events",
-}
-
-FTE_MAP = {
-    "full time": "Full-Time",
-    "full-time": "Full-Time",
-    "ft": "Full-Time",
-    "part time": "Part-Time",
-    "part-time": "Part-Time",
-    "pt": "Part-Time",
-}
-
-UNION_MAP = {
-    "y": "Yes",
-    "yes": "Yes",
-    "n": "No",
-    "no": "No",
-    "none": "Unknown",
-    "": "Unknown",
-}
-
-DEFAULT_PK_COLS = ["Employee_ID"]
-DEFAULT_PII_COLS = [
-    "Employee_ID",
+DEFAULT_LIGHT_MASK_COLS = [
     "First_Name",
     "Last_Name",
-    "SSN_Last4",
-    "DOB",
     "Email",
     "Phone",
-    "Pay_Rate",
+    "SSN_Last4",
+    "DOB",
 ]
-PUBLIC_DROP_COLS = {
-    "First_Name",
-    "Last_Name",
-    "SSN_Last4",
-    "DOB",
-    "Email",
-    "Phone",
+
+KEEP_SIMILAR_COLS = [
+    "Record_UID",
+    "Employee_ID",
+    "Supervisor_ID",
+    "Property",
+    "Department",
+    "Employment_Status",
+    "Pay_Type",
+    "FTE_Status",
     "Pay_Rate",
-    "Job_Title",
     "Hire_Date",
-}
+    "Union_Member",
+]
 
 
-def _hmac_hex(value: object, prefix: str, salt: str, length: int = 12) -> str:
-    raw = str(value).strip()
-    return hmac.new(
+def _short_tag(value: str, salt: str) -> str:
+    digest = hmac.new(
         salt.encode("utf-8"),
-        f"{prefix}:{raw}".encode("utf-8"),
+        value.encode("utf-8"),
         hashlib.sha256,
-    ).hexdigest()[:length].upper()
+    ).hexdigest()[:4].upper()
+    return digest
 
 
-def _token(value: object, prefix: str, salt: str) -> object:
+def _preserve_id(value: object, salt: str, include_tag: bool = False) -> object:
     if pd.isna(value) or str(value).strip() in {"", "None", "nan", "<NA>"}:
         return np.nan
     raw = str(value).strip()
-    if raw.startswith(("PK_", "MASK_", "SUP_")):
-        return raw
-    return f"{prefix}_{_hmac_hex(raw, prefix, salt, length=12)}"
+    digits = "".join(re.findall(r"\d+", raw))
+    base = f"ID_{digits}" if digits else f"ID_{_short_tag(raw, salt)}"
+    return f"{base}_{_short_tag(raw, salt)}" if include_tag else base
 
 
-def _norm_lookup(series: pd.Series, mapping: Dict[str, str], fallback: str = "Unknown") -> pd.Series:
-    cleaned = (
-        series.astype("string")
-        .str.strip()
-        .str.lower()
-        .str.replace(r"\s+", " ", regex=True)
-    )
-    return cleaned.map(mapping).fillna(series.astype("string").str.strip().str.title()).fillna(fallback)
+def _mask_name_or_pii(value: object, col: str, salt: str, style: str = "alias") -> object:
+    if pd.isna(value) or str(value).strip() in {"", "None", "nan", "<NA>"}:
+        return np.nan
+    raw = str(value).strip()
+    tag = _short_tag(f"{col}:{raw}", salt)
+
+    if style == "redact":
+        return "REDACTED"
+    if col == "SSN_Last4":
+        digits = "".join(re.findall(r"\d+", raw))[-4:]
+        return f"***-{digits}" if digits else "***-XXXX"
+    if col == "DOB":
+        year = raw[:4] if len(raw) >= 4 and raw[:4].isdigit() else "XXXX"
+        return f"{year}-XX-XX"
+    if col == "Email":
+        return f"user_{tag.lower()}@example.invalid"
+    if col == "Phone":
+        return f"(702) 555-{tag}"
+    if col == "First_Name":
+        return f"First_{tag}"
+    if col == "Last_Name":
+        return f"Last_{tag}"
+    return f"MASK_{tag}"
 
 
-def _pay_band(series: pd.Series) -> pd.Series:
-    nums = pd.to_numeric(series.astype("string").str.replace(r"[$,]", "", regex=True), errors="coerce")
-    return pd.cut(
-        nums,
-        bins=[-np.inf, 20, 30, 40, 60, np.inf],
-        labels=["<$20/hr", "$20-$29.99/hr", "$30-$39.99/hr", "$40-$59.99/hr", "$60+/hr"],
-    ).astype("string").fillna("Unknown")
-
-
-def _tenure_band(series: pd.Series) -> pd.Series:
-    dt = pd.to_datetime(series, errors="coerce")
-    yrs = (pd.Timestamp.today().normalize() - dt).dt.days / 365.25
-    return pd.cut(
-        yrs,
-        bins=[-np.inf, 1, 3, 5, 10, np.inf],
-        labels=["<1 yr", "1-3 yrs", "3-5 yrs", "5-10 yrs", "10+ yrs"],
-    ).astype("string").fillna("Unknown")
-
-
-def transform_hr_dataset(
+def light_mask_dataset(
     df: pd.DataFrame,
-    salt: str,
-    pk_cols: List[str] | None = None,
-    pii_cols: List[str] | None = None,
-    public_safe: bool = True,
+    salt: str = "MAREC-LIGHT-2026",
+    mask_cols: List[str] | None = None,
+    keep_id_digits: bool = True,
+    add_salt_suffix: bool = False,
+    pii_style: str = "alias",
 ) -> Dict[str, pd.DataFrame]:
     raw = df.reset_index(drop=True).copy()
-    pk_target = [c for c in (pk_cols or DEFAULT_PK_COLS) if c in raw.columns]
-    pii_target = [c for c in (pii_cols or DEFAULT_PII_COLS) if c in raw.columns]
+    if "Record_UID" not in raw.columns:
+        raw.insert(0, "Record_UID", [f"REC_{i + 1:05d}" for i in range(len(raw))])
 
-    # 1. Canonicalize once
-    cleaned = raw.copy()
-    if "Property" in cleaned.columns:
-        cleaned["Property_Clean"] = _norm_lookup(cleaned["Property"], PROP_MAP, "Unknown")
-    if "Department" in cleaned.columns:
-        cleaned["Department"] = _norm_lookup(cleaned["Department"], DEPT_MAP, "Unassigned")
-    if "FTE_Status" in cleaned.columns:
-        cleaned["FTE_Status"] = _norm_lookup(cleaned["FTE_Status"], FTE_MAP, "Unknown")
-    if "Union_Member" in cleaned.columns:
-        cleaned["Union_Member"] = _norm_lookup(cleaned["Union_Member"], UNION_MAP, "Unknown")
-    if "Pay_Rate" in cleaned.columns and "Pay_Band" not in cleaned.columns:
-        cleaned["Pay_Band"] = _pay_band(cleaned["Pay_Rate"])
-    if "Hire_Date" in cleaned.columns and "Tenure_Band" not in cleaned.columns:
-        cleaned["Tenure_Band"] = _tenure_band(cleaned["Hire_Date"])
+    target_cols = [c for c in (mask_cols or DEFAULT_LIGHT_MASK_COLS) if c in raw.columns]
+    masked = raw.copy()
 
-    emp_col = raw["Employee_ID"].astype(str) if "Employee_ID" in raw.columns else pd.Series([""] * len(raw))
-    uids = [f"REC_{i + 1:05d}" for i in range(len(raw))]
-    hashes = [f"AUD_{_hmac_hex(f'{i}|{emp_col.iat[i]}', 'AUDIT', salt, 10)}" for i in range(len(raw))]
+    if "Employee_ID" in masked.columns and "Employee_ID" not in target_cols:
+        if keep_id_digits:
+            masked["Employee_ID"] = masked["Employee_ID"].apply(
+                lambda v: _preserve_id(v, salt, include_tag=add_salt_suffix)
+            )
 
-    cleaned.insert(0, "Record_Hash", hashes)
-    cleaned.insert(0, "Record_UID", uids)
+    for col in target_cols:
+        masked[col] = masked[col].apply(lambda v: _mask_name_or_pii(v, col, salt, style=pii_style))
 
-    # 2. Tokenize primary keys & PII into Public Masked copy
-    masked = cleaned.copy()
-    for col in pk_target:
-        masked[col] = masked[col].apply(lambda v: _token(v, "PK", salt))
-    for col in pii_target:
-        if col in pk_target:
-            continue
-        prefix = re.sub(r"[^A-Za-z0-9]", "", col)[:4].upper() or "MASK"
-        masked[col] = masked[col].apply(lambda v: _token(v, prefix, salt))
-    if "Supervisor_ID" in masked.columns:
-        masked["Supervisor_ID"] = masked["Supervisor_ID"].apply(lambda v: _token(v, "SUP", salt))
+    raw_ui = raw.copy()
+    for col in target_cols:
+        raw_ui[col] = np.where(raw_ui[col].isna(), np.nan, "[MASKED]")
 
-    if public_safe:
-        drop_cols = [c for c in PUBLIC_DROP_COLS if c in masked.columns and c not in pk_target]
-        masked = masked.drop(columns=drop_cols)
-
-    # 3. Protected UI view for Cleaned Raw
-    raw_ui = cleaned.copy()
-    if public_safe:
-        for c in set(pii_target) | PUBLIC_DROP_COLS:
-            if c in raw_ui.columns:
-                raw_ui[c] = np.where(raw_ui[c].isna(), np.nan, "[PROTECTED]")
-
-    # 4. Offline Local Crosswalk Vault
-    vault_data = {"Record_UID": uids, "Record_Hash": hashes}
-    for col in pk_target:
-        vault_data[f"Public_PK_{col}"] = masked[col] if col in masked.columns else cleaned[col].apply(lambda v: _token(v, "PK", salt))
-        vault_data[f"Raw_{col}_LOCAL_ONLY"] = "[LOCKED_IN_PUBLIC_MODE]" if public_safe else cleaned[col]
-    vault = pd.DataFrame(vault_data)
-
-    # 5. Single Match Proof table
     proof_rows = []
-    for col in cleaned.columns:
-        in_masked = col in masked.columns
-        r_s = cleaned[col]
-        m_s = masked[col] if in_masked else pd.Series([np.nan] * len(cleaned))
+    for col in raw.columns:
+        r_s, m_s = raw[col], masked[col]
+        exact_pct = round(float((r_s.astype("string").fillna("<NA>") == m_s.astype("string").fillna("<NA>")).mean() * 100), 1)
         null_parity = bool((r_s.isna() == m_s.isna()).all())
-        if col in {"Record_UID", "Record_Hash"}:
-            mode = "EXACT_AUDIT_KEY"
-        elif col in pk_target and in_masked:
-            mode = "PK_TOKEN_JOIN"
-        elif in_masked and str(m_s.dropna().iloc[0] if not m_s.dropna().empty else "").startswith(("PK_", "MASK_", "SUP_")):
-            mode = "HMAC_TOKEN"
-        elif in_masked:
-            mode = "EXACT_DIM_MATCH"
-        else:
-            mode = "DROPPED_FOR_PUBLIC"
+        role = "MASKED_PII" if col in target_cols else ("LIGHT_ID" if col == "Employee_ID" and keep_id_digits else "KEPT_SIMILAR")
         proof_rows.append({
             "Column": col,
-            "Mode": mode,
+            "Role": role,
+            "Exact_Match_Pct": exact_pct,
             "Null_Parity": null_parity,
-            "Raw_Unique": int(r_s.dropna().nunique()),
-            "Masked_Unique": int(m_s.dropna().nunique()) if in_masked else 0,
         })
 
     return {
         "raw_ui": raw_ui,
         "masked": masked,
-        "vault": vault,
         "proof": pd.DataFrame(proof_rows),
     }
