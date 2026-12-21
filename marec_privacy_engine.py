@@ -38,11 +38,7 @@ def _same_number_masked_id(value: object, suffix: str = DEFAULT_ID_SUFFIX) -> ob
         return np.nan
     text = str(raw)
     clean_suffix = (suffix or DEFAULT_ID_SUFFIX).strip()
-    # Strip any prior trailing suffix so re-runs never double-stack "MaskMask"
-    if clean_suffix and text.lower().endswith(clean_suffix.lower()):
-        base = text[: -len(clean_suffix)]
-    else:
-        base = text
+    base = text[: -len(clean_suffix)] if clean_suffix and text.lower().endswith(clean_suffix.lower()) else text
     return f"{base}{clean_suffix}"
 
 
@@ -57,7 +53,7 @@ def _mask_sensitive(value: object, col: str, salt: str, mode: str = "token") -> 
     return f"MASK_{_hmac_code(raw, f'PII:{col}', salt, length=12)}"
 
 
-def build_full_sheet_masked_pair(
+def build_similarity_masked_pair(
     df: pd.DataFrame,
     salt: str | None = None,
     id_suffix: str = DEFAULT_ID_SUFFIX,
@@ -85,7 +81,6 @@ def build_full_sheet_masked_pair(
     cleaned_raw.insert(1, "Token_Number", token_numbers)
     cleaned_raw.insert(2, "Match_Token", match_tokens)
 
-    # Same number flow: raw stays E1196, masked becomes E1196Mask
     masked = cleaned_raw.copy()
     if "Employee_ID" in masked.columns:
         masked["Employee_ID"] = masked["Employee_ID"].apply(lambda v: _same_number_masked_id(v, id_suffix))
@@ -126,7 +121,7 @@ def build_full_sheet_masked_pair(
         elif col in target_sensitive:
             status = f"MASKED_{sensitive_mode.upper()}"
         else:
-            status = "EXACT_PARITY"
+            status = "IDENTICAL_SIMILARITY"
         proof_rows.append({
             "Column": col,
             "Status": status,
@@ -140,4 +135,5 @@ def build_full_sheet_masked_pair(
         "masked": masked,
         "crosswalk": crosswalk,
         "proof": pd.DataFrame(proof_rows),
+        "sensitive_cols": target_sensitive,
     }
