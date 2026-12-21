@@ -27,7 +27,18 @@ def _hmac_code(value: str, scope: str, salt: str, length: int = 12) -> str:
 
 
 def _is_missing(value: object) -> bool:
-    return pd.isna(value) or str(value).strip() in {"", "None", "nan", "<NA>"}
+    if value is None:
+        return True
+    try:
+        if pd.isna(value):
+            return True
+    except (TypeError, ValueError):
+        pass
+    return str(value).strip() in {"", "None", "nan", "<NA>", "NaT"}
+
+
+def _clean_text(value: object) -> object:
+    return np.nan if _is_missing(value) else str(value).strip()
 
 
 def _mask_sensitive(value: object, col: str, salt: str, mode: str = "mask") -> object:
@@ -44,8 +55,7 @@ def _mask_sensitive(value: object, col: str, salt: str, mode: str = "mask") -> o
 def _entity_token(value: object, prefix: str, salt: str) -> object:
     if _is_missing(value):
         return np.nan
-    raw = str(value).strip()
-    return f"{prefix}_{_hmac_code(raw, f'REL:{prefix}', salt, length=10)}"
+    return f"{prefix}_{_hmac_code(str(value).strip(), f'REL:{prefix}', salt, length=10)}"
 
 
 def build_relational_masked_pair(
@@ -63,26 +73,36 @@ def build_relational_masked_pair(
     if "Record_UID" not in raw.columns:
         raw.insert(0, "Record_UID", [f"REC_{i + 1:05d}" for i in range(len(raw))])
 
+    for col in raw.columns:
+        if raw[col].dtype == object or str(raw[col].dtype) == "string":
+            raw[col] = raw[col].apply(_clean_text)
+
     target_ids = [c for c in (id_cols or DEFAULT_ID_COLS) if c in raw.columns]
     target_sensitive = [
         c for c in (sensitive_cols or DEFAULT_SENSITIVE_COLS)
         if c in raw.columns and c not in target_ids
     ]
 
+    has_emp = "Employee_ID" in raw.columns
+    has_sup = "Supervisor_ID" in raw.columns
+
     token_codes: List[str] = []
     entity_tokens: List[object] = []
     supervisor_tokens: List[object] = []
 
-    has_emp = "Employee_ID" in raw.columns
-    has_sup = "Supervisor_ID" in raw.columns
-
     for i in range(len(raw)):
-        emp_val = "" if not has_emp or _is_missing(raw.at[i, "Employee_ID"]) else str(raw.at[i, "Employee_ID"]).strip()
-        sup_val = "" if not has_sup or _is_missing(raw.at[i, "Supervisor_ID"]) else str(raw.at[i, "Supervisor_ID"]).strip()
-        seed = "|".join([str(i)] + [("" if _is_missing(raw.at[i, c]) else str(raw.at[i, c]).strip()) for c in target_ids])
-        token_codes.append(f"TK_{i + 1:06d}_{_hmac_code(seed, 'ROW_TOKEN', effective_salt, length=10)}")
-        entity_tokens.append(_entity_token(emp_val, "EMP", effective_salt) if emp_val else np.nan)
-        supervisor_tokens.append(_entity_token(sup_val, "SUP", effective_salt) if sup_val else np.nan)
+        parts = [str(i)]
+        for c in target_ids:
+            v = raw.iat[i, raw.columns.get_loc(c)]
+            parts.append("" if _is_missing(v) else str(v))
+        token_codes.append(f"TK_{i + 1:06d}_{_hmac_code('|'.join(parts), 'ROW_TOKEN', effective_salt, length=10)}")
+
+        if has_emp:
+            ev = raw.iat[i, raw.columns.get_loc("Employee_ID")]
+            entity_tokens.append(_entity_token(ev, "EMP", effective_salt))
+        if has_sup:
+            sv = raw.iat[i, raw.columns.get_loc("Supervisor_ID")]
+            supervisor_tokens.append(_entity_token(sv, "SUP", effective_salt))
 
     cleaned_raw = raw.copy()
     cleaned_raw.insert(1, "Token_Code", token_codes)
@@ -114,8 +134,8 @@ def build_relational_masked_pair(
     bridge = pd.DataFrame({
         "Token_Code": token_codes,
         "Record_UID": raw["Record_UID"],
-        "Entity_Token": entity_tokens,
-        "Supervisor_Token": supervisor_tokens,
+        "Entity_Token": entity_tokens if has_emp else np.nan,
+        "Supervisor_Token": supervisor_tokens if has_sup else np.nan,
         "Raw_Employee_ID": raw["Employee_ID"] if has_emp else np.nan,
         "Masked_Employee_ID": masked["Employee_ID"] if has_emp else np.nan,
     })
@@ -133,14 +153,14 @@ def build_relational_masked_pair(
             "Join_Key": "Entity_Token",
             "Cardinality": "Many : 1",
             "Cross_Filter": "Single",
-            "Purpose": "Relate multi-period HRIS, payroll, and scheduling tables",
+            "Purpose": "Relate HRIS, payroll, attendance, and scheduling tables",
         },
         {
             "Fact_Or_View": "Masked_Data <-> Self_Hierarchy",
             "Join_Key": "Supervisor_Token -> Entity_Token",
             "Cardinality": "Many : 1",
             "Cross_Filter": "Single",
-            "Purpose": "Org-chart and span-of-control rollups without raw IDs",
+            "Purpose": "Org-chart and span-of-control rollups without exposing PII",
         },
     ])
 

@@ -8,7 +8,7 @@ from marec_privacy_engine import (
     build_relational_masked_pair,
 )
 
-ENGINE_BUILD = "2026-12-20-REL-MODEL-V5"
+ENGINE_BUILD = "2026-12-20-REL-MODEL-V6"
 
 st.set_page_config(page_title="Marec Insights Studio — Relational Token Studio", layout="wide")
 st.title("Marec Insights Studio")
@@ -38,7 +38,13 @@ with st.sidebar:
     include_crosswalk = st.checkbox("Include offline crosswalk sheet in .xlsx", value=False)
 
 
-def render_highlighted_table(frame: pd.DataFrame, id_cols: list[str], sensitive_cols: list[str]) -> str:
+def render_highlighted_table(
+    frame: pd.DataFrame,
+    peer_frame: pd.DataFrame,
+    id_cols: list[str],
+    sensitive_cols: list[str],
+    is_masked_side: bool,
+) -> str:
     cols = list(frame.columns)
     th = "".join(
         f"<th style='position:sticky;top:0;z-index:2;padding:7px 9px;border:1px solid #334155;"
@@ -49,23 +55,33 @@ def render_highlighted_table(frame: pd.DataFrame, id_cols: list[str], sensitive_
     for r in range(len(frame)):
         tds = []
         for c in cols:
-            v = frame.iat[r, frame.columns.get_loc(c)]
+            c_idx = frame.columns.get_loc(c)
+            v = frame.iat[r, c_idx]
             txt = "NULL" if pd.isna(v) else str(v)
+
+            peer_txt = "NULL"
+            if c in peer_frame.columns:
+                pv = peer_frame.iat[r, peer_frame.columns.get_loc(c)]
+                peer_txt = "NULL" if pd.isna(pv) else str(pv)
+
             if c in {"Token_Code", "Entity_Token", "Supervisor_Token"}:
                 bg, fg = "#0f172a", "#00f5d4"
-            elif c in id_cols:
+            elif c in id_cols and txt == peer_txt:
                 bg, fg = "#172554", "#bfdbfe"
             elif c in sensitive_cols or txt in {"[PROTECTED]", "SUPPRESSED", "REDACTED"} or txt.startswith("MASK_"):
                 bg, fg = "#450a0a", "#fecaca"
-            else:
+            elif txt == peer_txt:
                 bg, fg = "#064e3b", "#a7f3d0"
+            else:
+                bg, fg = "#422006", "#fde68a" if is_masked_side else "#fde68a"
+
             tds.append(
                 f"<td style='padding:6px 9px;border:1px solid #334155;"
                 f"background:{bg};color:{fg};white-space:nowrap;'>{html.escape(txt)}</td>"
             )
         rows_html.append(f"<tr>{''.join(tds)}</tr>")
     return (
-        "<div style='overflow:auto;max-height:600px;border:1px solid #334155;border-radius:8px;'>"
+        "<div style='overflow:auto;max-height:620px;border:1px solid #334155;border-radius:8px;'>"
         "<table style='border-collapse:collapse;width:100%;font-size:12px;'>"
         f"<thead><tr>{th}</tr></thead><tbody>{''.join(rows_html)}</tbody></table></div>"
     )
@@ -128,9 +144,10 @@ if uploaded is not None:
 
     st.markdown(
         "<div style='display:flex;gap:12px;flex-wrap:wrap;font-size:12px;margin:6px 0 12px 0;'>"
-        "<span style='padding:3px 8px;border-radius:4px;background:#0f172a;color:#00f5d4;border:1px solid #334155;'>Token_Code / Entity_Token / Supervisor_Token (Model Keys)</span>"
-        "<span style='padding:3px 8px;border-radius:4px;background:#172554;color:#bfdbfe;border:1px solid #334155;'>ID Parity Columns</span>"
+        "<span style='padding:3px 8px;border-radius:4px;background:#0f172a;color:#00f5d4;border:1px solid #334155;'>Relational Tokens (Join Keys)</span>"
+        "<span style='padding:3px 8px;border-radius:4px;background:#172554;color:#bfdbfe;border:1px solid #334155;'>Matched ID Parity</span>"
         "<span style='padding:3px 8px;border-radius:4px;background:#064e3b;color:#a7f3d0;border:1px solid #334155;'>Exact Similarity</span>"
+        "<span style='padding:3px 8px;border-radius:4px;background:#422006;color:#fde68a;border:1px solid #334155;'>Flow / Transformed Value</span>"
         "<span style='padding:3px 8px;border-radius:4px;background:#450a0a;color:#fecaca;border:1px solid #334155;'>Masked / Protected PII</span>"
         "</div>",
         unsafe_allow_html=True,
@@ -145,10 +162,10 @@ if uploaded is not None:
         left, right = st.columns(2)
         with left:
             st.subheader(f"Cleaned Raw ({len(raw_view)} x {len(raw_view.columns)})")
-            st.markdown(render_highlighted_table(raw_view, target_ids, target_sens), unsafe_allow_html=True)
+            st.markdown(render_highlighted_table(raw_view, masked_view, target_ids, target_sens, False), unsafe_allow_html=True)
         with right:
             st.subheader(f"Masked Data ({len(masked_view)} x {len(masked_view.columns)})")
-            st.markdown(render_highlighted_table(masked_view, target_ids, target_sens), unsafe_allow_html=True)
+            st.markdown(render_highlighted_table(masked_view, raw_view, target_ids, target_sens, True), unsafe_allow_html=True)
 
     with tab_model:
         st.subheader("Recommended Semantic Model Relationships")
