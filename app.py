@@ -5,12 +5,12 @@ import streamlit as st
 from marec_privacy_engine import (
     DEFAULT_ID_COLS,
     DEFAULT_SENSITIVE_COLS,
-    build_relational_masked_pair,
+    build_cleaned_token_pair,
 )
 
-ENGINE_BUILD = "2026-12-20-REL-MODEL-V6"
+ENGINE_BUILD = "2026-12-20-SAME-ID-CLEAN-TOKEN-V7"
 
-st.set_page_config(page_title="Marec Insights Studio — Relational Token Studio", layout="wide")
+st.set_page_config(page_title="Marec Insights Studio — Same-ID Token Match", layout="wide")
 st.title("Marec Insights Studio")
 st.caption(f"Founded by Mark Anthony Recio · Revenue up, labor down. This is the goal. · Build: {ENGINE_BUILD}")
 
@@ -23,13 +23,6 @@ with st.sidebar:
     st.markdown("[marec.site](https://marec.site) · LinkedIn")
     st.divider()
 
-    id_flow_mode = st.selectbox(
-        "Employee_ID flow mode",
-        ["same", "suffix"],
-        index=0,
-        help="'same' keeps IDs identical across sheets; 'suffix' appends Mask (e.g., E1196Mask).",
-    )
-    id_suffix = st.text_input("Suffix (when mode = suffix)", value="Mask")
     mask_mode = st.selectbox("Sensitive field masking", ["mask", "suppress", "redact"], index=0)
     salt = st.text_input("Token salt (env: MAREC_HMAC_SALT)", value="", type="password")
     show_all_rows = st.checkbox("Show full highlighted spreadsheet", value=True)
@@ -38,13 +31,7 @@ with st.sidebar:
     include_crosswalk = st.checkbox("Include offline crosswalk sheet in .xlsx", value=False)
 
 
-def render_highlighted_table(
-    frame: pd.DataFrame,
-    peer_frame: pd.DataFrame,
-    id_cols: list[str],
-    sensitive_cols: list[str],
-    is_masked_side: bool,
-) -> str:
+def render_highlighted_table(frame: pd.DataFrame, id_cols: list[str], sensitive_cols: list[str]) -> str:
     cols = list(frame.columns)
     th = "".join(
         f"<th style='position:sticky;top:0;z-index:2;padding:7px 9px;border:1px solid #334155;"
@@ -55,26 +42,18 @@ def render_highlighted_table(
     for r in range(len(frame)):
         tds = []
         for c in cols:
-            c_idx = frame.columns.get_loc(c)
-            v = frame.iat[r, c_idx]
+            v = frame.iat[r, frame.columns.get_loc(c)]
             txt = "NULL" if pd.isna(v) else str(v)
-
-            peer_txt = "NULL"
-            if c in peer_frame.columns:
-                pv = peer_frame.iat[r, peer_frame.columns.get_loc(c)]
-                peer_txt = "NULL" if pd.isna(pv) else str(pv)
-
-            if c in {"Token_Code", "Entity_Token", "Supervisor_Token"}:
+            if c == "Token_Code":
+                bg, fg = "#083344", "#67e8f9"
+            elif c in {"Entity_Token", "Supervisor_Token"}:
                 bg, fg = "#0f172a", "#00f5d4"
-            elif c in id_cols and txt == peer_txt:
+            elif c in id_cols:
                 bg, fg = "#172554", "#bfdbfe"
             elif c in sensitive_cols or txt in {"[PROTECTED]", "SUPPRESSED", "REDACTED"} or txt.startswith("MASK_"):
                 bg, fg = "#450a0a", "#fecaca"
-            elif txt == peer_txt:
-                bg, fg = "#064e3b", "#a7f3d0"
             else:
-                bg, fg = "#422006", "#fde68a" if is_masked_side else "#fde68a"
-
+                bg, fg = "#064e3b", "#a7f3d0"
             tds.append(
                 f"<td style='padding:6px 9px;border:1px solid #334155;"
                 f"background:{bg};color:{fg};white-space:nowrap;'>{html.escape(txt)}</td>"
@@ -96,7 +75,7 @@ if uploaded is not None:
     c_sel1, c_sel2, c_sel3 = st.columns([2, 2, 2])
     with c_sel1:
         id_cols = st.multiselect(
-            "ID columns (kept in parity)",
+            "ID columns (kept identical on both sheets)",
             all_cols,
             default=[c for c in DEFAULT_ID_COLS if c in all_cols],
         )
@@ -108,20 +87,18 @@ if uploaded is not None:
             default=[c for c in DEFAULT_SENSITIVE_COLS if c in sens_choices],
         )
     with c_sel3:
-        search_term = st.text_input("Filter rows (ID, Token, Name, Dept)", value="").strip().lower()
+        search_term = st.text_input("Filter rows (Token_Code, ID, Dept)", value="").strip().lower()
 
-    out = build_relational_masked_pair(
+    out = build_cleaned_token_pair(
         df=df,
         salt=salt or None,
         id_cols=id_cols,
         sensitive_cols=sensitive_cols,
         mask_mode=mask_mode,
-        id_flow_mode=id_flow_mode,
-        id_suffix=id_suffix,
     )
     cleaned_raw = out["cleaned_raw"]
     raw_ui = out["raw_ui"]
-    masked = out["masked"]
+    cleaned_masked = out["cleaned_masked"]
     bridge = out["bridge"]
     relationships = out["relationships"]
     proof = out["proof"]
@@ -129,25 +106,28 @@ if uploaded is not None:
     target_sens = out["sensitive_cols"]
 
     if search_term:
-        mask_rows = masked.apply(lambda row: row.astype(str).str.lower().str.contains(search_term, na=False).any(), axis=1)
+        mask_rows = cleaned_masked.apply(
+            lambda row: row.astype(str).str.lower().str.contains(search_term, na=False).any(),
+            axis=1,
+        )
         raw_ui_f = raw_ui[mask_rows].reset_index(drop=True)
-        masked_f = masked[mask_rows].reset_index(drop=True)
+        masked_f = cleaned_masked[mask_rows].reset_index(drop=True)
     else:
         raw_ui_f = raw_ui
-        masked_f = masked
+        masked_f = cleaned_masked
 
     m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Rows Matched", f"{len(masked_f)} / {len(masked)}")
-    m2.metric("Columns", len(masked.columns))
-    m3.metric("Token_Code Parity", "100%")
-    m4.metric("ID Flow Mode", id_flow_mode.upper())
+    m1.metric("Rows Matched", f"{len(masked_f)} / {len(cleaned_masked)}")
+    m2.metric("Columns", len(cleaned_masked.columns))
+    m3.metric("Token_Code Match", "100%")
+    m4.metric("ID Parity", "IDENTICAL")
 
     st.markdown(
         "<div style='display:flex;gap:12px;flex-wrap:wrap;font-size:12px;margin:6px 0 12px 0;'>"
-        "<span style='padding:3px 8px;border-radius:4px;background:#0f172a;color:#00f5d4;border:1px solid #334155;'>Relational Tokens (Join Keys)</span>"
-        "<span style='padding:3px 8px;border-radius:4px;background:#172554;color:#bfdbfe;border:1px solid #334155;'>Matched ID Parity</span>"
-        "<span style='padding:3px 8px;border-radius:4px;background:#064e3b;color:#a7f3d0;border:1px solid #334155;'>Exact Similarity</span>"
-        "<span style='padding:3px 8px;border-radius:4px;background:#422006;color:#fde68a;border:1px solid #334155;'>Flow / Transformed Value</span>"
+        "<span style='padding:3px 8px;border-radius:4px;background:#083344;color:#67e8f9;border:1px solid #334155;'>Token_Code (Exact Match)</span>"
+        "<span style='padding:3px 8px;border-radius:4px;background:#0f172a;color:#00f5d4;border:1px solid #334155;'>Entity / Supervisor Tokens</span>"
+        "<span style='padding:3px 8px;border-radius:4px;background:#172554;color:#bfdbfe;border:1px solid #334155;'>Identical IDs</span>"
+        "<span style='padding:3px 8px;border-radius:4px;background:#064e3b;color:#a7f3d0;border:1px solid #334155;'>Exact Parity</span>"
         "<span style='padding:3px 8px;border-radius:4px;background:#450a0a;color:#fecaca;border:1px solid #334155;'>Masked / Protected PII</span>"
         "</div>",
         unsafe_allow_html=True,
@@ -162,10 +142,10 @@ if uploaded is not None:
         left, right = st.columns(2)
         with left:
             st.subheader(f"Cleaned Raw ({len(raw_view)} x {len(raw_view.columns)})")
-            st.markdown(render_highlighted_table(raw_view, masked_view, target_ids, target_sens, False), unsafe_allow_html=True)
+            st.markdown(render_highlighted_table(raw_view, target_ids, target_sens), unsafe_allow_html=True)
         with right:
-            st.subheader(f"Masked Data ({len(masked_view)} x {len(masked_view.columns)})")
-            st.markdown(render_highlighted_table(masked_view, raw_view, target_ids, target_sens, True), unsafe_allow_html=True)
+            st.subheader(f"Cleaned Masked ({len(masked_view)} x {len(masked_view.columns)})")
+            st.markdown(render_highlighted_table(masked_view, target_ids, target_sens), unsafe_allow_html=True)
 
     with tab_model:
         st.subheader("Recommended Semantic Model Relationships")
@@ -183,14 +163,14 @@ if uploaded is not None:
         st.download_button(
             "Cleaned Raw CSV",
             cleaned_raw.to_csv(index=False).encode("utf-8"),
-            f"{stem}_cleaned_raw_tokenized.csv",
+            f"{stem}_cleaned_raw_token.csv",
             "text/csv",
         )
     with c_dl2:
         st.download_button(
-            "Masked Data CSV",
-            masked.to_csv(index=False).encode("utf-8"),
-            f"{stem}_masked_relational.csv",
+            "Cleaned Masked CSV",
+            cleaned_masked.to_csv(index=False).encode("utf-8"),
+            f"{stem}_cleaned_masked_token.csv",
             "text/csv",
         )
     with c_dl3:
@@ -204,18 +184,18 @@ if uploaded is not None:
         buf = BytesIO()
         with pd.ExcelWriter(buf, engine="openpyxl") as writer:
             cleaned_raw.to_excel(writer, sheet_name="Cleaned_Raw", index=False)
-            masked.to_excel(writer, sheet_name="Masked_Data", index=False)
+            cleaned_masked.to_excel(writer, sheet_name="Cleaned_Masked", index=False)
             relationships.to_excel(writer, sheet_name="Model_Relationships", index=False)
             proof.to_excel(writer, sheet_name="Match_Proof", index=False)
             if include_bridge:
                 bridge.to_excel(writer, sheet_name="Dim_Employee_Bridge", index=False)
             if include_crosswalk:
-                bridge[["Token_Code", "Record_UID", "Entity_Token", "Raw_Employee_ID", "Masked_Employee_ID"]].to_excel(
+                bridge[["Token_Code", "Record_UID", "Entity_Token", "Employee_ID"]].to_excel(
                     writer, sheet_name="Offline_Crosswalk", index=False
                 )
         st.download_button(
             "Full Workbook (.xlsx)",
             buf.getvalue(),
-            f"{stem}_relational_model_workbook.xlsx",
+            f"{stem}_cleaned_token_workbook.xlsx",
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         )

@@ -58,14 +58,12 @@ def _entity_token(value: object, prefix: str, salt: str) -> object:
     return f"{prefix}_{_hmac_code(str(value).strip(), f'REL:{prefix}', salt, length=10)}"
 
 
-def build_relational_masked_pair(
+def build_cleaned_token_pair(
     df: pd.DataFrame,
     salt: str | None = None,
     id_cols: List[str] | None = None,
     sensitive_cols: List[str] | None = None,
     mask_mode: str = "mask",
-    id_flow_mode: str = "same",
-    id_suffix: str = "Mask",
 ) -> Dict[str, object]:
     effective_salt = resolve_salt(salt)
     raw = df.reset_index(drop=True).copy()
@@ -98,11 +96,9 @@ def build_relational_masked_pair(
         token_codes.append(f"TK_{i + 1:06d}_{_hmac_code('|'.join(parts), 'ROW_TOKEN', effective_salt, length=10)}")
 
         if has_emp:
-            ev = raw.iat[i, raw.columns.get_loc("Employee_ID")]
-            entity_tokens.append(_entity_token(ev, "EMP", effective_salt))
+            entity_tokens.append(_entity_token(raw.iat[i, raw.columns.get_loc("Employee_ID")], "EMP", effective_salt))
         if has_sup:
-            sv = raw.iat[i, raw.columns.get_loc("Supervisor_ID")]
-            supervisor_tokens.append(_entity_token(sv, "SUP", effective_salt))
+            supervisor_tokens.append(_entity_token(raw.iat[i, raw.columns.get_loc("Supervisor_ID")], "SUP", effective_salt))
 
     cleaned_raw = raw.copy()
     cleaned_raw.insert(1, "Token_Code", token_codes)
@@ -112,20 +108,12 @@ def build_relational_masked_pair(
         insert_at = 3 if has_emp else 2
         cleaned_raw.insert(insert_at, "Supervisor_Token", supervisor_tokens)
 
-    masked = cleaned_raw.copy()
-    clean_suffix = (id_suffix or "Mask").strip()
-
-    if id_flow_mode == "suffix" and has_emp:
-        def _apply_suffix(val: object) -> object:
-            if _is_missing(val):
-                return np.nan
-            s = str(val).strip()
-            base = s[: -len(clean_suffix)] if clean_suffix and s.lower().endswith(clean_suffix.lower()) else s
-            return f"{base}{clean_suffix}"
-        masked["Employee_ID"] = masked["Employee_ID"].apply(_apply_suffix)
-
+    # Identical IDs + shared Token_Code across both cleaned sheets; mask all sensitive fields
+    cleaned_masked = cleaned_raw.copy()
     for col in target_sensitive:
-        masked[col] = masked[col].apply(lambda v: _mask_sensitive(v, col, effective_salt, mode=mask_mode))
+        cleaned_masked[col] = cleaned_masked[col].apply(
+            lambda v: _mask_sensitive(v, col, effective_salt, mode=mask_mode)
+        )
 
     raw_ui = cleaned_raw.copy()
     for col in target_sensitive:
@@ -136,47 +124,48 @@ def build_relational_masked_pair(
         "Record_UID": raw["Record_UID"],
         "Entity_Token": entity_tokens if has_emp else np.nan,
         "Supervisor_Token": supervisor_tokens if has_sup else np.nan,
-        "Raw_Employee_ID": raw["Employee_ID"] if has_emp else np.nan,
-        "Masked_Employee_ID": masked["Employee_ID"] if has_emp else np.nan,
+        "Employee_ID": raw["Employee_ID"] if has_emp else np.nan,
     })
 
     relationships = pd.DataFrame([
         {
-            "Fact_Or_View": "Cleaned_Raw <-> Masked_Data",
+            "Fact_Or_View": "Cleaned_Raw <-> Cleaned_Masked",
             "Join_Key": "Token_Code",
             "Cardinality": "1 : 1",
             "Cross_Filter": "Single (Audit Parity)",
-            "Purpose": "Row-level reconciliation across sorting and filtering",
+            "Purpose": "Exact row matching across any sort or filter",
         },
         {
-            "Fact_Or_View": "Masked_Data <-> Dim_Employee_Bridge",
+            "Fact_Or_View": "Cleaned_Masked <-> Dim_Employee_Bridge",
             "Join_Key": "Entity_Token",
             "Cardinality": "Many : 1",
             "Cross_Filter": "Single",
-            "Purpose": "Relate HRIS, payroll, attendance, and scheduling tables",
+            "Purpose": "Relate multi-table HRIS, payroll, and scheduling models",
         },
         {
-            "Fact_Or_View": "Masked_Data <-> Self_Hierarchy",
+            "Fact_Or_View": "Cleaned_Masked <-> Self_Hierarchy",
             "Join_Key": "Supervisor_Token -> Entity_Token",
             "Cardinality": "Many : 1",
             "Cross_Filter": "Single",
-            "Purpose": "Org-chart and span-of-control rollups without exposing PII",
+            "Purpose": "Org-hierarchy rollups without exposing PII",
         },
     ])
 
     proof_rows = []
     for col in cleaned_raw.columns:
         r_s = cleaned_raw[col]
-        m_s = masked[col]
+        m_s = cleaned_masked[col]
         exact_pct = round(
             float((r_s.astype("string").fillna("<NA>") == m_s.astype("string").fillna("<NA>")).mean() * 100),
             1,
         )
         null_parity = bool((r_s.isna() == m_s.isna()).all())
-        if col in {"Token_Code", "Entity_Token", "Supervisor_Token"}:
+        if col == "Token_Code":
+            status = "SHARED_TOKEN_CODE"
+        elif col in {"Entity_Token", "Supervisor_Token"}:
             status = "RELATIONAL_TOKEN_KEY"
         elif col in target_ids:
-            status = "SAME_ID_PARITY" if id_flow_mode == "same" else f"FLOW_ID_{clean_suffix}"
+            status = "SAME_ID_PARITY"
         elif col in target_sensitive:
             status = f"MASKED_{mask_mode.upper()}"
         else:
@@ -191,7 +180,7 @@ def build_relational_masked_pair(
     return {
         "cleaned_raw": cleaned_raw,
         "raw_ui": raw_ui,
-        "masked": masked,
+        "cleaned_masked": cleaned_masked,
         "bridge": bridge,
         "relationships": relationships,
         "proof": pd.DataFrame(proof_rows),
