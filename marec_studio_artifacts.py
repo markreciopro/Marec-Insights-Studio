@@ -1,48 +1,96 @@
 ﻿from __future__ import annotations
 
 from datetime import date, timedelta
+import html
 from typing import Dict, List
 import pandas as pd
 
 
-DEFAULT_WBS_PHASES = [
-    ("Phase 1: Discovery & Intake", 1, 1, 0.15, "Audit HRIS tabs, ID parity rules, and PII boundaries."),
-    ("Phase 2: Token & Schema Engine", 2, 2, 0.20, "Configure HMAC-SHA256 Token_Code, Entity_Token, and column order."),
-    ("Phase 3: Masking & Parity QA", 3, 3, 0.25, "Validate 1:1 row parity, null parity, and MASK_* / suppression rules."),
-    ("Phase 4: Semantic Model & Bridge", 4, 5, 0.25, "Deliver Dim_Employee_Bridge, Power BI DAX, R checks, and SQL DDL."),
-    ("Phase 5: Handover & Sign-Off", 6, 6, 0.15, "Executive walkthrough, archive controls, and Net 15 acceptance."),
+DEFAULT_WBS_ROWS = [
+    {
+        "Phase": "Phase 1: Discovery & Data Intake",
+        "Start_Week": 1,
+        "End_Week": 1,
+        "Allocation_Pct": 15,
+        "Deliverable": "Audit uploaded HRIS tabs, ID parity rules, and PII boundaries.",
+    },
+    {
+        "Phase": "Phase 2: Token & Schema Engine",
+        "Start_Week": 2,
+        "End_Week": 2,
+        "Allocation_Pct": 20,
+        "Deliverable": "Configure HMAC-SHA256 Token_Code, Entity_Token, and column order.",
+    },
+    {
+        "Phase": "Phase 3: Masking & Parity QA",
+        "Start_Week": 3,
+        "End_Week": 3,
+        "Allocation_Pct": 25,
+        "Deliverable": "Validate 1:1 row parity, null parity, and MASK_* / suppression rules.",
+    },
+    {
+        "Phase": "Phase 4: Semantic Model & Bridge",
+        "Start_Week": 4,
+        "End_Week": 5,
+        "Allocation_Pct": 25,
+        "Deliverable": "Deliver Dim_Employee_Bridge, Power BI DAX, R checks, and SQL DDL.",
+    },
+    {
+        "Phase": "Phase 5: Handover & Sign-Off",
+        "Start_Week": 6,
+        "End_Week": 6,
+        "Allocation_Pct": 15,
+        "Deliverable": "Executive walkthrough, archive controls, and Net 15 acceptance.",
+    },
 ]
 
 
-def build_wbs_schedule_df(
+def default_wbs_editor_df() -> pd.DataFrame:
+    return pd.DataFrame(DEFAULT_WBS_ROWS)
+
+
+def compute_wbs_schedule(
+    wbs_editor_df: pd.DataFrame,
     start_date: date,
     contract_price: float,
-    total_weeks: int = 6,
+    total_weeks: int,
 ) -> pd.DataFrame:
-    total_weeks = max(5, int(total_weeks))
-    rows = []
-    for idx, (phase, start_wk, end_wk, weight, deliverable) in enumerate(DEFAULT_WBS_PHASES):
-        scaled_start = max(1, round((start_wk - 1) * total_weeks / 6) + 1)
-        scaled_end = max(scaled_start, round(end_wk * total_weeks / 6))
-        if idx == len(DEFAULT_WBS_PHASES) - 1:
-            scaled_end = total_weeks
-        p_start = start_date + timedelta(weeks=scaled_start - 1)
-        p_end = start_date + timedelta(weeks=scaled_end) - timedelta(days=1)
-        rows.append({
-            "Phase": phase,
-            "Start_Week": scaled_start,
-            "End_Week": scaled_end,
-            "Duration_Weeks": scaled_end - scaled_start + 1,
+    df = wbs_editor_df.copy()
+    if df.empty:
+        df = default_wbs_editor_df()
+
+    df["Start_Week"] = pd.to_numeric(df["Start_Week"], errors="coerce").fillna(1).astype(int).clip(lower=1)
+    df["End_Week"] = pd.to_numeric(df["End_Week"], errors="coerce").fillna(df["Start_Week"]).astype(int)
+    df["End_Week"] = df[["Start_Week", "End_Week"]].max(axis=1).clip(upper=max(total_weeks, 1))
+    df["Allocation_Pct"] = pd.to_numeric(df["Allocation_Pct"], errors="coerce").fillna(0.0)
+
+    total_pct = float(df["Allocation_Pct"].sum())
+    normalized_weights = (
+        df["Allocation_Pct"] / total_pct if total_pct > 0 else pd.Series([1.0 / len(df)] * len(df), index=df.index)
+    )
+
+    out_rows = []
+    for idx, row in df.iterrows():
+        s_wk = int(row["Start_Week"])
+        e_wk = int(row["End_Week"])
+        p_start = start_date + timedelta(weeks=s_wk - 1)
+        p_end = start_date + timedelta(weeks=e_wk) - timedelta(days=1)
+        weight = float(normalized_weights.loc[idx])
+        out_rows.append({
+            "Phase": str(row["Phase"]).strip() or f"Phase {idx + 1}",
+            "Start_Week": s_wk,
+            "End_Week": e_wk,
+            "Duration_Weeks": e_wk - s_wk + 1,
             "Start_Date": p_start.isoformat(),
             "End_Date": p_end.isoformat(),
-            "Allocation_Pct": int(round(weight * 100)),
-            "Milestone_Fee_USD": round(contract_price * weight, 2),
-            "Deliverable": deliverable,
+            "Allocation_Pct": round(weight * 100, 1),
+            "Milestone_Fee_USD": round(float(contract_price) * weight, 2),
+            "Deliverable": str(row["Deliverable"]).strip(),
         })
-    return pd.DataFrame(rows)
+    return pd.DataFrame(out_rows)
 
 
-def build_engagement_proposal_md(
+def build_custom_proposal_md(
     client_company: str,
     client_contact: str,
     client_title: str,
@@ -50,59 +98,64 @@ def build_engagement_proposal_md(
     client_phone: str,
     client_address: str,
     project_title: str,
+    fee_model: str,
     contract_price: float,
     payment_terms: str,
     scope_tabs: List[str],
     id_cols: List[str],
     sensitive_cols: List[str],
     mask_mode: str,
+    addons: List[str],
     wbs_df: pd.DataFrame,
-    consultant_signer: str = "Mark Anthony Recio, MBA",
-    client_signer: str = "",
+    consultant_signer: str,
+    client_signer: str,
+    sign_date: str,
 ) -> str:
     today = date.today().isoformat()
     tabs_txt = ", ".join(scope_tabs) if scope_tabs else "Active uploaded workbook"
     ids_txt = ", ".join(id_cols) if id_cols else "Record_UID, Employee_ID, Supervisor_ID"
     sens_txt = ", ".join(sensitive_cols) if sensitive_cols else "First_Name, Last_Name, SSN_Last4, DOB, Email, Phone"
+    addons_txt = ", ".join(addons) if addons else "Standard multi-tab parity workbook"
 
-    wbs_lines = "\n".join(
+    wbs_table = "\n".join(
         f"| {r['Phase']} | Wk {r['Start_Week']}-{r['End_Week']} | {r['Start_Date']} to {r['End_Date']} | "
         f"{r['Allocation_Pct']}% | ${r['Milestone_Fee_USD']:,.2f} | {r['Deliverable']} |"
         for _, r in wbs_df.iterrows()
     )
 
-    return f"""# MAREC Insights — Engagement Proposal
+    return f"""# MAREC Insights — Custom Client Engagement Proposal
 
-- **Date:** {today}
-- **Engagement Title:** {project_title}
+- **Proposal Date:** {today}
+- **Engagement:** {project_title}
+- **Pricing Model:** {fee_model}
 - **Agreed Contract Price:** ${contract_price:,.2f} USD ({payment_terms})
-- **Consultant:** Mark Anthony Recio, MBA — Founder & Principal Consultant, MAREC Insights
+- **Prepared By:** {consultant_signer} — Founder & Principal Consultant, MAREC Insights
 - **Consultant Contact:** mark.recio@marec.site | (702) 695-8470 (direct) | (702) 763-2573 | marec.site
 
-## Client Company Details
+## Client Information
 - **Company:** {client_company}
-- **Primary Contact:** {client_contact} ({client_title})
+- **Contact:** {client_contact} ({client_title})
 - **Email / Phone:** {client_email} | {client_phone}
 - **Address:** {client_address}
 
-## Scope & Architecture
-- **Tabs in Scope:** {tabs_txt}
+## Technical Scope & Safeguards
+- **Workbook Tabs:** {tabs_txt}
 - **Preserved IDs (1:1 Parity):** {ids_txt}
-- **Masked / Protected Fields:** {sens_txt} (mode: `{mask_mode}`)
-- **Relational Keys:** `Token_Code`, `Entity_Token`, `Supervisor_Token` via HMAC-SHA256 (`MAREC_HMAC_SALT`)
+- **Protected Fields:** {sens_txt} (mode: `{mask_mode}`)
+- **Selected Add-Ons:** {addons_txt}
 
 ## 5-Phase Work Breakdown Structure (WBS)
-| Phase | Weeks | Window | Share | Milestone Fee | Deliverable |
+| Phase | Weeks | Schedule | Share | Milestone Fee | Deliverable |
 | --- | --- | --- | ---: | ---: | --- |
-{wbs_lines}
+{wbs_table}
 
-## Execution & Signatures
-- **MAREC Insights Signature:** {consultant_signer or "Mark Anthony Recio, MBA"}  |  Date: ____________
-- **Client Signature:** {client_signer or "____________________________"}  |  Date: ____________
+## Acceptance & Signatures
+- **Consultant:** {consultant_signer}  |  Date: {sign_date}
+- **Client Signatory:** {client_signer or "____________________________"}  |  Date: ____________
 """
 
 
-def build_consulting_contract_md(
+def build_custom_contract_md(
     client_company: str,
     client_contact: str,
     client_title: str,
@@ -110,40 +163,75 @@ def build_consulting_contract_md(
     client_phone: str,
     client_address: str,
     project_title: str,
+    fee_model: str,
     contract_price: float,
-    payment_terms: str = "Net 15",
-    governing_state: str = "Nevada",
-    consultant_signer: str = "Mark Anthony Recio, MBA",
-    client_signer: str = "",
-    sign_date: str = "",
+    payment_terms: str,
+    governing_state: str,
+    addons: List[str],
+    wbs_df: pd.DataFrame,
+    consultant_signer: str,
+    client_signer: str,
+    sign_date: str,
 ) -> str:
-    effective_date = sign_date.strip() or date.today().isoformat()
-    return f"""# MAREC Insights — Consulting Services Agreement
+    addons_txt = "; ".join(addons) if addons else "Standard deliverables"
+    milestones = "\n".join(
+        f"- **{r['Phase']}** ({r['Start_Date']} to {r['End_Date']}): **${r['Milestone_Fee_USD']:,.2f} USD** ({r['Allocation_Pct']}%)"
+        for _, r in wbs_df.iterrows()
+    )
+    return f"""# MAREC Insights — Consulting Services Contract
 
-- **Effective Date:** {effective_date}
-- **Agreement Title:** {project_title}
-- **Agreed Contract Price:** ${contract_price:,.2f} USD
-- **Payment Terms:** {payment_terms}
+- **Effective Date:** {sign_date}
+- **Project:** {project_title}
+- **Agreed Contract Price:** ${contract_price:,.2f} USD ({fee_model}, {payment_terms})
 
 ## Parties
-1. **Consultant:** MAREC Insights (Mark Anthony Recio, MBA, Founder & Principal Consultant) — `mark.recio@marec.site` | `(702) 695-8470` | `marec.site`
-2. **Client:** {client_company} — Attn: {client_contact}, {client_title} | `{client_email}` | `{client_phone}` | {client_address}
+- **Consultant:** MAREC Insights (`mark.recio@marec.site`, `(702) 695-8470`, `marec.site`)
+- **Client:** {client_company} — {client_contact}, {client_title} (`{client_email}`, `{client_phone}`, {client_address})
 
-## 1. Scope & 5-Phase WBS
-Consultant shall deliver all five WBS phases defined in the Engagement Proposal, maintaining identical IDs across Cleaned & Organized Raw and Masked views, shared `Token_Code` join keys, and multi-tab exports.
+## 1. Deliverables & 5-Phase Milestones
+{milestones}
+- **Add-Ons / Governance Options:** {addons_txt}
 
-## 2. Compensation & Invoicing
-- Total agreed fee: **${contract_price:,.2f} USD**, invoiced per WBS milestones under **{payment_terms}** terms.
+## 2. Payment Terms
+Invoices are due **{payment_terms}** in USD. Change orders require written approval prior to execution.
 
-## 3. Data Privacy, Crosswalk & Confidentiality
-- Client retains ownership of all source and transformed datasets.
-- `MAREC_HMAC_SALT` secrets must be stored outside source control; `Offline_Crosswalk` remains excluded from external sharing unless authorized in writing.
+## 3. Data Privacy & Crosswalk Controls
+Client retains ownership of raw and tokenized HRIS data. `MAREC_HMAC_SALT` must remain outside source control, and `Offline_Crosswalk` files remain excluded from external sharing unless authorized in writing.
 
-## 4. Governing Law & Signatures
-- Governed by the laws of the State of **{governing_state}**.
+## 4. Governing Law & Execution
+Governed by the laws of the State of **{governing_state}**.
 
-- **Consultant Signature:** {consultant_signer or "Mark Anthony Recio, MBA"}  |  Date: {effective_date}
+- **Consultant Signature:** {consultant_signer}  |  Date: {sign_date}
 - **Client Signature:** {client_signer or "____________________________"}  |  Date: ____________
+"""
+
+
+def build_client_packet_html(proposal_md: str, contract_md: str, wbs_df: pd.DataFrame, client_company: str) -> str:
+    wbs_html = wbs_df.to_html(index=False, border=1)
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MAREC Insights — Proposal & Contract ({html.escape(client_company)})</title>
+<style>
+  body {{ font-family: Arial, sans-serif; margin: 32px; color: #0f172a; line-height: 1.5; }}
+  h1, h2 {{ color: #0f172a; border-bottom: 1px solid #cbd5e1; padding-bottom: 6px; }}
+  pre {{ white-space: pre-wrap; background: #f8fafc; padding: 16px; border: 1px solid #cbd5e1; border-radius: 6px; }}
+  table {{ border-collapse: collapse; width: 100%; margin: 12px 0; font-size: 13px; }}
+  th, td {{ padding: 8px; border: 1px solid #cbd5e1; text-align: left; }}
+  .page-break {{ page-break-before: always; }}
+</style>
+</head>
+<body>
+  <h1>Engagement Proposal — {html.escape(client_company)}</h1>
+  <pre>{html.escape(proposal_md)}</pre>
+  <h2>5-Phase WBS & Schedule</h2>
+  {wbs_html}
+  <div class="page-break"></div>
+  <h1>Consulting Contract — {html.escape(client_company)}</h1>
+  <pre>{html.escape(contract_md)}</pre>
+</body>
+</html>
 """
 
 

@@ -9,15 +9,17 @@ from marec_privacy_engine import (
     build_organized_token_pair,
 )
 from marec_studio_artifacts import (
+    build_client_packet_html,
     build_code_snippets,
-    build_consulting_contract_md,
-    build_engagement_proposal_md,
-    build_wbs_schedule_df,
+    build_custom_contract_md,
+    build_custom_proposal_md,
+    compute_wbs_schedule,
+    default_wbs_editor_df,
 )
 
-ENGINE_BUILD = "2026-12-20-WBS-GANTT-SIGN-V11"
+ENGINE_BUILD = "2026-12-20-CUSTOM-PROPOSAL-WBS-V12"
 
-st.set_page_config(page_title="Marec Insights Studio — Suite & Sign-Off", layout="wide")
+st.set_page_config(page_title="Marec Insights Studio — Custom Proposal & Suite", layout="wide")
 st.title("Marec Insights Studio")
 st.caption(f"Founded by Mark Anthony Recio · Revenue up, labor down. This is the goal. · Build: {ENGINE_BUILD}")
 
@@ -37,20 +39,6 @@ with st.sidebar:
     preview_limit = st.slider("Max rows (if full sheet unchecked)", 10, 500, 275)
     include_bridge = st.checkbox("Include Dim_Employee_Bridge in .xlsx", value=True)
     include_crosswalk = st.checkbox("Include offline crosswalk sheet in .xlsx", value=False)
-    st.divider()
-
-    st.markdown("### Client & Contract Terms")
-    client_company = st.text_input("Client Company Name", value="Approved Resort & HRIS Client")
-    client_contact = st.text_input("Client Contact Name", value="Operations Director")
-    client_title = st.text_input("Client Contact Title", value="VP of Human Resources")
-    client_email = st.text_input("Client Email", value="hr-leadership@client.example")
-    client_phone = st.text_input("Client Phone", value="(702) 555-0199")
-    client_address = st.text_input("Client Address", value="Las Vegas, NV")
-    project_title = st.text_input("Engagement Title", value="HRIS Tokenization, Parity Audit & Semantic Model")
-    contract_price = st.number_input("Agreed Contract Price (USD)", min_value=0.0, value=7500.0, step=250.0)
-    payment_terms = st.text_input("Payment Terms", value="Net 15")
-    start_date = st.date_input("Target Start Date", value=date.today())
-    total_weeks = st.slider("Timeline Duration (Weeks)", 5, 16, 6)
 
 
 def render_highlighted_table(frame: pd.DataFrame, id_cols: list[str], sensitive_cols: list[str]) -> str:
@@ -179,17 +167,15 @@ else:
     raw_view = masked_view = pd.DataFrame()
     sheet_names = []
 
-wbs_df = build_wbs_schedule_df(start_date=start_date, contract_price=contract_price, total_weeks=total_weeks)
 snippets = build_code_snippets(target_ids, target_sens, mask_mode)
 
-tab_grid, tab_model, tab_audit, tab_tabs, tab_code, tab_wbs, tab_legal = st.tabs([
+tab_grid, tab_model, tab_audit, tab_tabs, tab_code, tab_builder = st.tabs([
     "Side-by-Side Spreadsheets",
     "Model Relations & Bridge",
     "Parity Audit",
     f"All Uploaded Tabs ({len(sheet_names)})",
     "Code (Python / R / PBI / SQL)",
-    "5-Phase WBS & Gantt",
-    "Proposal, Contract & Sign-Off",
+    "Custom Proposal & Contract Studio",
 ])
 
 with tab_grid:
@@ -253,36 +239,84 @@ with tab_code:
         st.code(snippets["SQL"], language="sql")
         st.download_button("Download SQL Script", snippets["SQL"].encode("utf-8"), "marec_token_parity.sql", "application/sql")
 
-with tab_wbs:
-    st.subheader("5-Phase Work Breakdown Structure (WBS)")
-    st.dataframe(wbs_df, use_container_width=True)
-    st.subheader("Timeline Gantt Chart")
-    try:
-        import plotly.express as px
-        fig = px.timeline(
-            wbs_df,
-            x_start="Start_Date",
-            x_end="End_Date",
-            y="Phase",
-            color="Phase",
-            hover_data=["Duration_Weeks", "Allocation_Pct", "Milestone_Fee_USD", "Deliverable"],
-        )
-        fig.update_yaxes(autorange="reversed")
-        fig.update_layout(height=360, showlegend=False)
-        st.plotly_chart(fig, use_container_width=True)
-    except Exception:
-        st.bar_chart(wbs_df.set_index("Phase")[["Duration_Weeks", "Milestone_Fee_USD"]])
+with tab_builder:
+    st.subheader("1. Client Profile, Contract Price & Terms")
+    a1, a2, a3 = st.columns(3)
+    with a1:
+        client_company = st.text_input("Client Company Name", value="Approved Resort & HRIS Client")
+        client_contact = st.text_input("Client Contact Name", value="Operations Director")
+        client_title = st.text_input("Client Contact Title", value="VP of Human Resources")
+    with a2:
+        client_email = st.text_input("Client Email", value="hr-leadership@client.example")
+        client_phone = st.text_input("Client Phone", value="(702) 555-0199")
+        client_address = st.text_input("Client Address", value="Las Vegas, NV")
+    with a3:
+        project_title = st.text_input("Engagement Title", value="HRIS Tokenization, Parity Audit & Semantic Model")
+        fee_model = st.selectbox("Fee Model", ["Fixed Milestone", "Retainer + Milestone", "Time & Materials"], index=0)
+        contract_price = st.number_input("Agreed Contract Price (USD)", min_value=0.0, value=7500.0, step=250.0)
+        payment_terms = st.text_input("Payment Terms", value="Net 15")
 
-with tab_legal:
-    s1, s2, s3 = st.columns(3)
+    b1, b2, b3, b4 = st.columns(4)
+    with b1:
+        start_date = st.date_input("Start Date", value=date.today())
+    with b2:
+        total_weeks = st.slider("Duration (Weeks)", 5, 16, 6)
+    with b3:
+        governing_state = st.text_input("Governing State", value="Nevada")
+    with b4:
+        sign_date = st.text_input("Signature Date", value=date.today().isoformat())
+
+    addons = st.multiselect(
+        "Custom Scope Add-Ons",
+        [
+            "Multi-Tab Batch Workbook (.xlsx)",
+            "Python / R / Power BI / SQL Code Pack",
+            "Executive KPI & Parity Walkthrough",
+            "Supervised Offline_Crosswalk Addendum",
+        ],
+        default=["Multi-Tab Batch Workbook (.xlsx)", "Python / R / Power BI / SQL Code Pack"],
+    )
+
+    st.subheader("2. 5-Phase Work Breakdown Structure (Editable)")
+    if "wbs_editor" not in st.session_state:
+        st.session_state["wbs_editor"] = default_wbs_editor_df()
+    edited_wbs = st.data_editor(
+        st.session_state["wbs_editor"],
+        num_rows="fixed",
+        use_container_width=True,
+        key="wbs_data_editor",
+    )
+    wbs_df = compute_wbs_schedule(edited_wbs, start_date=start_date, contract_price=contract_price, total_weeks=total_weeks)
+
+    st.subheader("3. Timeline Gantt Chart & Milestone Schedule")
+    g_col, t_col = st.columns([3, 2])
+    with g_col:
+        try:
+            import plotly.express as px
+            fig = px.timeline(
+                wbs_df,
+                x_start="Start_Date",
+                x_end="End_Date",
+                y="Phase",
+                color="Phase",
+                hover_data=["Duration_Weeks", "Allocation_Pct", "Milestone_Fee_USD", "Deliverable"],
+            )
+            fig.update_yaxes(autorange="reversed")
+            fig.update_layout(height=340, showlegend=False)
+            st.plotly_chart(fig, use_container_width=True)
+        except Exception:
+            st.bar_chart(wbs_df.set_index("Phase")[["Duration_Weeks", "Milestone_Fee_USD"]])
+    with t_col:
+        st.dataframe(wbs_df[["Phase", "Start_Date", "End_Date", "Allocation_Pct", "Milestone_Fee_USD"]], use_container_width=True)
+
+    st.subheader("4. Signatures & Execution")
+    s1, s2 = st.columns(2)
     with s1:
-        consultant_signer = st.text_input("Consultant Signatory", value="Mark Anthony Recio, MBA")
+        consultant_signer = st.text_input("Consultant Signature (MAREC Insights)", value="Mark Anthony Recio, MBA")
     with s2:
-        client_signer = st.text_input("Client Signatory Name", value=client_contact)
-    with s3:
-        sign_date = st.text_input("Execution Date (YYYY-MM-DD)", value=date.today().isoformat())
+        client_signer = st.text_input("Client Signature", value=client_contact)
 
-    proposal_md = build_engagement_proposal_md(
+    proposal_md = build_custom_proposal_md(
         client_company=client_company,
         client_contact=client_contact,
         client_title=client_title,
@@ -290,17 +324,20 @@ with tab_legal:
         client_phone=client_phone,
         client_address=client_address,
         project_title=project_title,
+        fee_model=fee_model,
         contract_price=contract_price,
         payment_terms=payment_terms,
         scope_tabs=sheet_names,
         id_cols=target_ids,
         sensitive_cols=target_sens,
         mask_mode=mask_mode,
+        addons=addons,
         wbs_df=wbs_df,
         consultant_signer=consultant_signer,
         client_signer=client_signer,
+        sign_date=sign_date,
     )
-    contract_md = build_consulting_contract_md(
+    contract_md = build_custom_contract_md(
         client_company=client_company,
         client_contact=client_contact,
         client_title=client_title,
@@ -308,22 +345,32 @@ with tab_legal:
         client_phone=client_phone,
         client_address=client_address,
         project_title=project_title,
+        fee_model=fee_model,
         contract_price=contract_price,
         payment_terms=payment_terms,
+        governing_state=governing_state,
+        addons=addons,
+        wbs_df=wbs_df,
         consultant_signer=consultant_signer,
         client_signer=client_signer,
         sign_date=sign_date,
     )
+    packet_html = build_client_packet_html(proposal_md, contract_md, wbs_df, client_company)
 
-    p_col, c_col = st.columns(2)
-    with p_col:
-        st.subheader("Engagement Proposal")
+    p_tab, c_tab = st.tabs(["Proposal Preview", "Contract Preview"])
+    with p_tab:
         st.markdown(proposal_md)
         st.download_button("Download Proposal (.md)", proposal_md.encode("utf-8"), "MAREC_Engagement_Proposal.md", "text/markdown")
-    with c_col:
-        st.subheader("Consulting Contract")
+    with c_tab:
         st.markdown(contract_md)
         st.download_button("Download Contract (.md)", contract_md.encode("utf-8"), "MAREC_Consulting_Contract.md", "text/markdown")
+
+    st.download_button(
+        "Download Client Proposal + Contract Packet (.html)",
+        packet_html.encode("utf-8"),
+        "MAREC_Client_Proposal_Contract.html",
+        "text/html",
+    )
 
 if uploaded is not None:
     stem = uploaded.name.rsplit(".", 1)[0]
@@ -357,12 +404,12 @@ if uploaded is not None:
         wbs_df.to_excel(writer, sheet_name="WBS_Gantt", index=False)
         pd.DataFrame([
             {"Section": "Client_Company", "Content": f"{client_company} | {client_contact} | {client_email} | {client_phone} | {client_address}"},
-            {"Section": "Contract_Price_USD", "Content": f"{contract_price:,.2f} ({payment_terms})"},
+            {"Section": "Contract_Price_USD", "Content": f"{contract_price:,.2f} ({fee_model}, {payment_terms})"},
             {"Section": "Engagement_Proposal", "Content": proposal_md},
             {"Section": "Consulting_Contract", "Content": contract_md},
         ]).to_excel(writer, sheet_name="Engagement_Docs", index=False)
     st.download_button(
-        "Batch All Tabs + Docs (.xlsx)",
+        "Batch All Tabs + Custom Proposal/Contract (.xlsx)",
         buf_all.getvalue(),
         f"{stem}_all_tabs_suite_workbook.xlsx",
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
