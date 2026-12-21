@@ -2,26 +2,38 @@
 
 import hashlib
 import hmac
+import os
 from typing import Dict, List
 import numpy as np
 import pandas as pd
 
-DEFAULT_ID_COLS = ["Employee_ID", "Supervisor_ID"]
-DEFAULT_ID_SUFFIX = "_mask"
-DEFAULT_SENSITIVE_COLS = ["First_Name", "Last_Name", "Email", "Phone", "SSN_Last4", "DOB"]
+DEFAULT_SALT_ENV = "MAREC_HMAC_SALT"
+DEFAULT_ID_SUFFIX = "Mask"
+DEFAULT_SENSITIVE_COLS = [
+    "First_Name",
+    "Last_Name",
+    "SSN_Last4",
+    "DOB",
+    "Email",
+    "Phone",
+]
 
 
-def _code(value: str, salt: str, digits: int = 4) -> str:
-    digest = hmac.new(
+def resolve_salt(explicit_salt: str | None = None) -> str:
+    if explicit_salt and explicit_salt.strip():
+        return explicit_salt.strip()
+    return os.environ.get(DEFAULT_SALT_ENV, "MAREC-LOCAL-SALT-2026")
+
+
+def _hmac_code(value: str, scope: str, salt: str, length: int = 12) -> str:
+    return hmac.new(
         salt.encode("utf-8"),
-        value.encode("utf-8"),
+        f"{scope}:{value}".encode("utf-8"),
         hashlib.sha256,
-    ).hexdigest()
-    num = int(digest[:12], 16) % (10 ** digits)
-    return f"{num:0{digits}d}"
+    ).hexdigest().upper()[:length]
 
 
-def _add_mask_suffix(value: object, suffix: str = DEFAULT_ID_SUFFIX) -> object:
+def _flow_id(value: object, suffix: str = DEFAULT_ID_SUFFIX) -> object:
     if pd.isna(value) or str(value).strip() in {"", "None", "nan", "<NA>"}:
         return np.nan
     raw = str(value).strip()
@@ -29,68 +41,84 @@ def _add_mask_suffix(value: object, suffix: str = DEFAULT_ID_SUFFIX) -> object:
     return raw if raw.endswith(clean_suffix) else f"{raw}{clean_suffix}"
 
 
-def _mask_sensitive(value: object, col: str, salt: str, mode: str = "alias") -> object:
+def _mask_sensitive(value: object, col: str, salt: str, mode: str = "token") -> object:
     if pd.isna(value) or str(value).strip() in {"", "None", "nan", "<NA>"}:
         return np.nan
     raw = str(value).strip()
-    tag = _code(f"{col}:{raw}", salt, digits=4)
-
+    if mode == "suppress":
+        return "SUPPRESSED"
     if mode == "redact":
-        return "PROTECTED"
-    if col == "First_Name":
-        return f"Member_{tag}"
-    if col == "Last_Name":
-        return f"Family_{tag}"
-    if col == "Email":
-        return f"user_{tag}@protected.local"
-    if col == "Phone":
-        return f"(702) 555-{tag}"
-    if col == "SSN_Last4":
-        return f"***-{tag}"
-    if col == "DOB":
-        return f"XXXX-XX-{tag[:2]}"
-    return f"PROT_{tag}"
+        return "REDACTED"
+    code = _hmac_code(raw, f"PII:{col}", salt, length=12)
+    return f"MASK_{code}"
 
 
-def build_id_plus_mask_pair(
+def build_flow_masked_pair(
     df: pd.DataFrame,
-    id_cols: List[str] | None = None,
+    salt: str | None = None,
     id_suffix: str = DEFAULT_ID_SUFFIX,
     sensitive_cols: List[str] | None = None,
-    salt: str = "MAREC-ID-MASK-2026",
-    sensitive_mode: str = "alias",
-) -> Dict[str, pd.DataFrame]:
+    sensitive_mode: str = "token",
+    include_supervisor_mask: bool = False,
+) -> Dict[str, object]:
+    effective_salt = resolve_salt(salt)
     raw = df.reset_index(drop=True).copy()
+
     if "Record_UID" not in raw.columns:
         raw.insert(0, "Record_UID", [f"REC_{i + 1:05d}" for i in range(len(raw))])
 
-    target_ids = [c for c in (id_cols or DEFAULT_ID_COLS) if c in raw.columns]
-    target_sens = [c for c in (sensitive_cols or DEFAULT_SENSITIVE_COLS) if c in raw.columns]
+    emp_series = raw["Employee_ID"].astype(str) if "Employee_ID" in raw.columns else pd.Series([""] * len(raw))
+    match_tokens = [
+        f"TK_{_hmac_code(f'{i}|{emp_series.iat[i]}', 'ROW_MATCH', effective_salt, length=12)}"
+        for i in range(len(raw))
+    ]
 
-    masked = raw.copy()
-    for col in target_ids:
-        masked[col] = masked[col].apply(lambda v: _add_mask_suffix(v, id_suffix))
-    for col in target_sens:
-        masked[col] = masked[col].apply(lambda v: _mask_sensitive(v, col, salt, mode=sensitive_mode))
+    cleaned_raw = raw.copy()
+    cleaned_raw.insert(1, "Match_Token", match_tokens)
 
-    raw_ui = raw.copy()
-    for col in target_sens:
+    masked = cleaned_raw.copy()
+    if "Employee_ID" in masked.columns:
+        masked["Employee_ID"] = masked["Employee_ID"].apply(lambda v: _flow_id(v, id_suffix))
+
+    if include_supervisor_mask and "Supervisor_ID" in masked.columns:
+        masked["Supervisor_ID"] = masked["Supervisor_ID"].apply(lambda v: _flow_id(v, id_suffix))
+
+    target_sensitive = [c for c in (sensitive_cols or DEFAULT_SENSITIVE_COLS) if c in raw.columns]
+    for col in target_sensitive:
+        masked[col] = masked[col].apply(lambda v: _mask_sensitive(v, col, effective_salt, mode=sensitive_mode))
+
+    raw_ui = cleaned_raw.copy()
+    for col in target_sensitive:
         raw_ui[col] = np.where(raw_ui[col].isna(), np.nan, "[PROTECTED]")
 
+    crosswalk = pd.DataFrame({
+        "Match_Token": match_tokens,
+        "Record_UID": raw["Record_UID"],
+        "Raw_Employee_ID": raw["Employee_ID"] if "Employee_ID" in raw.columns else np.nan,
+        "Masked_Employee_ID": masked["Employee_ID"] if "Employee_ID" in masked.columns else np.nan,
+    })
+
     proof_rows = []
-    for col in raw.columns:
-        r_s, m_s = raw[col], masked[col]
+    for col in cleaned_raw.columns:
+        r_s = cleaned_raw[col]
+        m_s = masked[col]
         exact_pct = round(
             float((r_s.astype("string").fillna("<NA>") == m_s.astype("string").fillna("<NA>")).mean() * 100),
             1,
         )
         null_parity = bool((r_s.isna() == m_s.isna()).all())
-        if col in target_ids:
-            status = f"SAME_ID_PLUS({id_suffix})"
-        elif col in target_sens:
+
+        if col == "Match_Token":
+            status = "SHARED_MATCH_TOKEN"
+        elif col == "Employee_ID":
+            status = f"FLOW_ID ({id_suffix})"
+        elif col == "Supervisor_ID" and include_supervisor_mask:
+            status = f"FLOW_SUP_ID ({id_suffix})"
+        elif col in target_sensitive:
             status = f"MASKED_{sensitive_mode.upper()}"
         else:
-            status = "IDENTICAL_PARITY"
+            status = "EXACT_PARITY"
+
         proof_rows.append({
             "Column": col,
             "Status": status,
@@ -99,7 +127,9 @@ def build_id_plus_mask_pair(
         })
 
     return {
+        "cleaned_raw": cleaned_raw,
         "raw_ui": raw_ui,
         "masked": masked,
+        "crosswalk": crosswalk,
         "proof": pd.DataFrame(proof_rows),
     }
