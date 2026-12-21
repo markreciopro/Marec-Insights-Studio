@@ -72,18 +72,22 @@ DEFAULT_PII_COLS = [
 HIGH_RISK_SUPPRESS_COLS = {"SSN_Last4", "DOB", "Email", "Phone", "Pay_Rate"}
 
 
+def _hmac_hex(value: object, prefix: str, salt: str, length: int = 12) -> str:
+    raw = str(value).strip()
+    return hmac.new(
+        salt.encode("utf-8"),
+        f"{prefix}:{raw}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()[:length].upper()
+
+
 def _token(value: object, prefix: str, salt: str) -> object:
     if pd.isna(value) or str(value).strip() in {"", "None", "nan", "<NA>"}:
         return np.nan
     raw = str(value).strip()
     if raw.startswith("MASK_"):
         return raw
-    digest = hmac.new(
-        salt.encode("utf-8"),
-        f"{prefix}:{raw}".encode("utf-8"),
-        hashlib.sha256,
-    ).hexdigest()[:12].upper()
-    return f"MASK_{digest}"
+    return f"MASK_{_hmac_hex(raw, prefix, salt, length=12)}"
 
 
 def _norm_lookup(series: pd.Series, mapping: Dict[str, str], fallback: str = "Unknown") -> pd.Series:
@@ -109,51 +113,100 @@ def _pay_band(series: pd.Series) -> pd.Series:
     ).astype("string").fillna("Unknown")
 
 
-def build_policy_matrix(
-    clean_df: pd.DataFrame,
+def _is_missing(val: object) -> bool:
+    if val is None or pd.isna(val):
+        return True
+    return str(val).strip() in {"", "None", "nan", "<NA>"}
+
+
+def build_match_summary(
+    clean_raw: pd.DataFrame,
     masked_df: pd.DataFrame,
     pii_cols: List[str],
-    public_safe: bool,
-) -> pd.DataFrame:
+) -> Tuple[List[str], pd.DataFrame]:
+    shared_cols = [c for c in clean_raw.columns if c in masked_df.columns]
+    exact_cols, token_cols, null_cols = [], [], []
     rows = []
-    for col in clean_df.columns:
-        in_masked = col in masked_df.columns
-        if col in HIGH_RISK_SUPPRESS_COLS:
-            tier = "Tier 3: High-Risk PII"
-            policy = "REDACT_IN_PUBLIC_BAND_EXPORT" if public_safe else "TOKENIZE_RESTRICTED"
-            match_mode = "Band/Null Parity Only"
-        elif col in pii_cols or col == "Supervisor_ID":
-            tier = "Tier 2: Cohort ID"
-            policy = "HMAC_TOKEN_JOIN_KEY"
-            match_mode = "Deterministic Repeat Cohort"
+
+    for col in shared_cols:
+        c_s = clean_raw[col].reset_index(drop=True)
+        m_s = masked_df[col].reset_index(drop=True)
+        c_na = c_s.map(_is_missing)
+        m_na = m_s.map(_is_missing)
+        null_ok = bool((c_na == m_na).all())
+        if null_ok:
+            null_cols.append(col)
+
+        c_cmp = c_s.astype("string").fillna("<NA>")
+        m_cmp = m_s.astype("string").fillna("<NA>")
+        exact_pct = round(float((c_cmp == m_cmp).mean() * 100), 1)
+
+        m_non_null = m_s[~m_na].astype(str)
+        tok_pct = round(float(m_non_null.str.startswith("MASK_").mean() * 100), 1) if len(m_non_null) else 0.0
+        r_uniq = int(c_s[~c_na].astype(str).nunique())
+        m_uniq = int(m_non_null.nunique())
+        repeats = int((m_non_null.value_counts() > 1).sum()) if len(m_non_null) else 0
+
+        if col in {"Record_UID", "Record_Hash"} and exact_pct == 100.0:
+            match_type = "AUDIT_KEY_EXACT"
+            exact_cols.append(col)
+        elif col in pii_cols and len(m_non_null) > 0 and tok_pct == 100.0:
+            match_type = "HMAC_COHORT_MATCH"
+            token_cols.append(col)
+        elif col in HIGH_RISK_SUPPRESS_COLS and len(m_non_null) > 0 and (m_non_null == "SUPPRESSED").all():
+            match_type = "SUPPRESSED_PROTECTED"
+        elif exact_pct == 100.0:
+            match_type = "EXACT_VALUE_MATCH"
+            exact_cols.append(col)
+        elif null_ok:
+            match_type = "NULL_AND_SCHEMA_MATCH"
         else:
-            tier = "Tier 1: Analytics Dim"
-            policy = "CANONICAL_EXACT_MATCH" if in_masked else "CLEAN_ONLY"
-            match_mode = "1:1 Value Parity" if in_masked else "Source Only"
+            match_type = "PARTIAL_DIFF"
 
         rows.append({
             "Column": col,
-            "Protection_Tier": tier,
-            "Effective_Policy": policy,
-            "Matching_Guarantee": match_mode,
-            "In_Masked_Export": in_masked,
+            "Match_Type": match_type,
+            "Exact_Match_Pct": exact_pct,
+            "MASK_Token_Pct": tok_pct,
+            "Null_Parity": null_ok,
+            "Raw_Unique": r_uniq,
+            "Masked_Unique": m_uniq,
+            "Repeat_Cohorts": repeats,
         })
-    return pd.DataFrame(rows)
+
+    bullets = [
+        f"Audit key lock: `Record_UID` and `Record_Hash` match 100% across {len(masked_df)} rows (safe to sort/filter without breaking joins).",
+        f"Exact value matches ({len(exact_cols)}): {', '.join(exact_cols) if exact_cols else 'None'}.",
+        f"HMAC token-mapped columns ({len(token_cols)}): {', '.join(token_cols) if token_cols else 'None'}.",
+        f"Null-position parity: {len(null_cols)}/{len(shared_cols)} shared columns have missing values in identical rows.",
+    ]
+    return bullets, pd.DataFrame(rows)
 
 
-def prepare_clean_and_masked_views(
+def prepare_audit_views(
     df: pd.DataFrame,
     salt: str,
     pii_cols: List[str] | None = None,
     add_tenure_band: bool = True,
-    k_threshold: int = 5,
     public_safe: bool = True,
-) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame, List[str], pd.DataFrame]:
-    raw_df = df.copy()
-    clean_raw = df.copy()
-    masked_df = df.copy()
+) -> Dict[str, object]:
+    raw_df = df.reset_index(drop=True).copy()
+    clean_raw = raw_df.copy()
+    masked_df = raw_df.copy()
     pii_target = [c for c in (pii_cols or DEFAULT_PII_COLS) if c in raw_df.columns]
 
+    # 1. Immutable Audit Tracking Keys (generated BEFORE any sorting/filtering)
+    emp_series = raw_df["Employee_ID"].astype(str) if "Employee_ID" in raw_df.columns else pd.Series([""] * len(raw_df))
+    record_uids = [f"REC_{i + 1:05d}" for i in range(len(raw_df))]
+    record_hashes = [
+        f"AUD_{_hmac_hex(f'{i}|{emp_series.iat[i]}', 'AUDIT', salt, length=10)}"
+        for i in range(len(raw_df))
+    ]
+    for target in (clean_raw, masked_df):
+        target.insert(0, "Record_Hash", record_hashes)
+        target.insert(0, "Record_UID", record_uids)
+
+    # 2. Canonical Dimension Normalization (applied identically to both views)
     for target in (clean_raw, masked_df):
         if "Property" in target.columns:
             target["Property_Clean"] = _norm_lookup(target["Property"], PROP_MAP, "Unknown")
@@ -174,6 +227,7 @@ def prepare_clean_and_masked_views(
                 labels=["<1 yr", "1-3 yrs", "3-5 yrs", "5-10 yrs", "10+ yrs"],
             ).astype("string").fillna("Unknown")
 
+    # 3. Deterministic Masking / Suppression
     for col in pii_target:
         prefix = re.sub(r"[^A-Za-z0-9]", "", col)[:4].upper() or "TOK"
         if public_safe and col in HIGH_RISK_SUPPRESS_COLS:
@@ -184,50 +238,37 @@ def prepare_clean_and_masked_views(
     if "Supervisor_ID" in masked_df.columns:
         masked_df["Supervisor_ID"] = masked_df["Supervisor_ID"].apply(lambda v: _token(v, "SUP", salt))
 
-    policy_df = build_policy_matrix(clean_raw, masked_df, pii_target, public_safe=public_safe)
+    # 4. Offline Local Crosswalk Vault (re-identification bridge for client delivery)
+    crosswalk_cols = {"Record_UID": record_uids, "Record_Hash": record_hashes}
+    for key_col in ["Employee_ID", "Supervisor_ID", "First_Name", "Last_Name"]:
+        if key_col in clean_raw.columns and key_col in masked_df.columns:
+            crosswalk_cols[f"Masked_{key_col}"] = masked_df[key_col]
+            crosswalk_cols[f"Raw_{key_col}_LOCAL_ONLY"] = (
+                "[LOCKED_IN_PUBLIC_MODE]" if public_safe else clean_raw[key_col]
+            )
+    crosswalk_df = pd.DataFrame(crosswalk_cols)
 
-    ledger_rows = []
-    for col in clean_raw.columns:
-        m_s = masked_df[col] if col in masked_df.columns else pd.Series([np.nan] * len(clean_raw))
-        c_s = clean_raw[col]
-        m_non_null = m_s.dropna().astype(str).str.strip()
-        tok_pct = round(float(m_non_null.str.startswith("MASK_").mean() * 100), 1) if len(m_non_null) else 0.0
-        exact_pct = round(float((c_s.astype("string").fillna("<NA>") == m_s.astype("string").fillna("<NA>")).mean() * 100), 1)
-        ledger_rows.append({
-            "Column": col,
-            "Exact_Match_Pct": exact_pct,
-            "MASK_Token_Pct": tok_pct,
-            "Null_Parity_OK": bool(int(c_s.isna().sum()) == int(m_s.isna().sum())),
-            "Masked_Unique": int(m_non_null.nunique()),
-        })
-
+    # 5. Repeat-Cohort Token Proof
     cohort_rows = []
     for col in [c for c in ["Employee_ID", "Supervisor_ID", "First_Name", "Last_Name"] if c in masked_df.columns]:
         vc = masked_df[col].dropna().value_counts()
         for tok, cnt in vc[vc > 1].head(10).items():
-            idxs = masked_df.index[masked_df[col] == tok].tolist()
+            uids = masked_df.loc[masked_df[col] == tok, "Record_UID"].tolist()
             cohort_rows.append({
                 "Column": col,
                 "Masked_Token": tok,
                 "Rows_Matched": int(cnt),
-                "Row_Indices": ", ".join(str(i) for i in idxs[:6]),
+                "Record_UIDs": ", ".join(uids[:6]),
             })
+    cohort_df = pd.DataFrame(cohort_rows)
 
-    bullets = [
-        f"Mode: {'Public / AI-Chat Safe (high-risk PII suppressed/banded)' if public_safe else 'Local Restricted (HMAC tokens active)'}.",
-        f"Tier 1 analytics dimensions keep exact/canonical parity for joins and KPI rollups.",
-        f"Tier 2 cohort keys preserve repeat-group joins via HMAC-SHA256 without exposing names.",
-        f"Tier 3 direct identifiers stay protected from public/AI-chat leakage.",
-    ]
+    bullets, match_summary_df = build_match_summary(clean_raw, masked_df, pii_target)
 
-    return (
-        clean_raw,
-        masked_df,
-        pd.DataFrame(ledger_rows),
-        pd.DataFrame(),
-        pd.DataFrame(),
-        pd.DataFrame(cohort_rows),
-        pd.DataFrame(),
-        bullets,
-        policy_df,
-    )
+    return {
+        "clean_raw": clean_raw,
+        "masked_df": masked_df,
+        "crosswalk_df": crosswalk_df,
+        "cohort_df": cohort_df,
+        "match_summary_df": match_summary_df,
+        "bullets": bullets,
+    }
