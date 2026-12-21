@@ -5,7 +5,7 @@ import streamlit as st
 from marec_privacy_engine import DEFAULT_PII_COLS, HIGH_RISK_SUPPRESS_COLS, prepare_audit_views
 from marec_code_export import render_code_exporter
 
-st.set_page_config(page_title="Marec Insights Studio — Audit Grade", layout="wide")
+st.set_page_config(page_title="Marec Insights Studio — Unified Parity", layout="wide")
 st.title("Marec Insights Studio")
 st.caption("Founded by Mark Anthony Recio · Revenue up, labor down. This is the goal.")
 
@@ -42,19 +42,12 @@ if uploaded is not None:
     c_df = res["clean_raw"].head(inspect_rows)
     m_df = res["masked_df"].head(inspect_rows)
 
-    st.subheader("1. Audit-Grade Match Summary")
+    st.subheader("1. Match & Relevance Summary")
     for line in res["bullets"]:
         st.markdown(f"- {line}")
 
-    k1, k2, k3 = st.columns(3)
-    k1.metric("Rows Locked by Record_UID", len(res["masked_df"]))
-    k2.metric("Repeat Cohort Groups", len(res["cohort_df"]))
-    k3.metric("Shared Columns", len([c for c in res["clean_raw"].columns if c in res["masked_df"].columns]))
-
-    st.subheader("2. Pinned-Key Side-by-Side View (Record_UID + Record_Hash)")
-    cols = ["Record_UID", "Record_Hash"] + [
-        c for c in c_df.columns if c in m_df.columns and c not in {"Record_UID", "Record_Hash"}
-    ][:6]
+    cols = [c for c in c_df.columns if c in m_df.columns][:8]
+    left, right = st.columns(2)
 
     def _render_table(frame: pd.DataFrame, title: str, is_clean: bool) -> None:
         hdr = "".join(
@@ -67,7 +60,7 @@ if uploaded is not None:
             for c in cols:
                 val = frame.iat[r, frame.columns.get_loc(c)]
                 txt = "NULL" if pd.isna(val) else str(val)
-                if c in {"Record_UID", "Record_Hash"}:
+                if c in {"Record_UID", "Record_Hash", "Match_Relevance"}:
                     bg, fg = "#0f172a", "#00f5d4"
                 elif is_clean and is_public and (c in selected_pii or c in HIGH_RISK_SUPPRESS_COLS):
                     txt, bg, fg = "[REDACTED]", "#450a0a", "#fecaca"
@@ -87,24 +80,21 @@ if uploaded is not None:
             unsafe_allow_html=True,
         )
 
-    left, right = st.columns(2)
     with left:
-        _render_table(c_df, "Cleaned Raw (Audit Tracked)", is_clean=True)
+        _render_table(c_df, "Cleaned Raw (Aligned & Protected)", is_clean=True)
     with right:
-        _render_table(m_df, "Masked Copy (Audit Tracked)", is_clean=False)
+        _render_table(m_df, "Masked Copy (Aligned & Analysis-Ready)", is_clean=False)
 
-    st.subheader("3. Column-by-Column Match Proof")
+    st.subheader("2. Column Match Proof & Cohort Joins")
     st.dataframe(res["match_summary_df"], use_container_width=True)
-
-    st.subheader("4. Repeat-Cohort Token Matches (Tracked by Record_UID)")
     if not res["cohort_df"].empty:
         st.dataframe(res["cohort_df"], use_container_width=True)
 
-    st.subheader("5. Crosswalk Vault (Re-Identify Locally for Client Handoff)")
+    st.subheader("3. Local Crosswalk Vault (Client Re-Identification)")
     st.dataframe(res["crosswalk_df"].head(inspect_rows), use_container_width=True)
 
     stem = uploaded.name.rsplit(".", 1)[0]
-    export_name = f"{stem}_Audit_Masked.{'csv' if is_csv else 'xlsx'}"
+    export_name = f"{stem}_Unified_Audit.{'csv' if is_csv else 'xlsx'}"
     buf = BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as writer:
         for tab, r_data in results.items():
@@ -115,7 +105,7 @@ if uploaded is not None:
             res["crosswalk_df"].to_excel(writer, sheet_name="Local_Crosswalk_Vault", index=False)
 
     st.download_button(
-        "Download Audit Workbook (.xlsx)",
+        "Download Unified Audit Workbook (.xlsx)",
         buf.getvalue(),
         export_name,
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

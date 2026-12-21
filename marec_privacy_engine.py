@@ -175,10 +175,10 @@ def build_match_summary(
         })
 
     bullets = [
-        f"Audit key lock: `Record_UID` and `Record_Hash` match 100% across {len(masked_df)} rows (safe to sort/filter without breaking joins).",
+        f"Audit key lock: `Record_UID` and `Record_Hash` match 100% across {len(masked_df)} rows.",
         f"Exact value matches ({len(exact_cols)}): {', '.join(exact_cols) if exact_cols else 'None'}.",
         f"HMAC token-mapped columns ({len(token_cols)}): {', '.join(token_cols) if token_cols else 'None'}.",
-        f"Null-position parity: {len(null_cols)}/{len(shared_cols)} shared columns have missing values in identical rows.",
+        f"Null-position parity: {len(null_cols)}/{len(shared_cols)} shared columns align row-for-row.",
     ]
     return bullets, pd.DataFrame(rows)
 
@@ -195,7 +195,6 @@ def prepare_audit_views(
     masked_df = raw_df.copy()
     pii_target = [c for c in (pii_cols or DEFAULT_PII_COLS) if c in raw_df.columns]
 
-    # 1. Immutable Audit Tracking Keys (generated BEFORE any sorting/filtering)
     emp_series = raw_df["Employee_ID"].astype(str) if "Employee_ID" in raw_df.columns else pd.Series([""] * len(raw_df))
     record_uids = [f"REC_{i + 1:05d}" for i in range(len(raw_df))]
     record_hashes = [
@@ -206,7 +205,6 @@ def prepare_audit_views(
         target.insert(0, "Record_Hash", record_hashes)
         target.insert(0, "Record_UID", record_uids)
 
-    # 2. Canonical Dimension Normalization (applied identically to both views)
     for target in (clean_raw, masked_df):
         if "Property" in target.columns:
             target["Property_Clean"] = _norm_lookup(target["Property"], PROP_MAP, "Unknown")
@@ -227,7 +225,6 @@ def prepare_audit_views(
                 labels=["<1 yr", "1-3 yrs", "3-5 yrs", "5-10 yrs", "10+ yrs"],
             ).astype("string").fillna("Unknown")
 
-    # 3. Deterministic Masking / Suppression
     for col in pii_target:
         prefix = re.sub(r"[^A-Za-z0-9]", "", col)[:4].upper() or "TOK"
         if public_safe and col in HIGH_RISK_SUPPRESS_COLS:
@@ -238,8 +235,32 @@ def prepare_audit_views(
     if "Supervisor_ID" in masked_df.columns:
         masked_df["Supervisor_ID"] = masked_df["Supervisor_ID"].apply(lambda v: _token(v, "SUP", salt))
 
-    # 4. Offline Local Crosswalk Vault (re-identification bridge for client delivery)
-    crosswalk_cols = {"Record_UID": record_uids, "Record_Hash": record_hashes}
+    # Align column order across both tables so scrolling/comparison stays relevant
+    ordered_cols = ["Record_UID", "Record_Hash"]
+    for c in ["Department", "Property_Clean", "FTE_Status", "Union_Member", "Tenure_Band", "Pay_Band"]:
+        if c in clean_raw.columns and c in masked_df.columns and c not in ordered_cols:
+            ordered_cols.append(c)
+    for c in clean_raw.columns:
+        if c in masked_df.columns and c not in ordered_cols:
+            ordered_cols.append(c)
+
+    clean_raw = clean_raw[ordered_cols]
+    masked_df = masked_df[ordered_cols]
+
+    # Add a unified Match_Relevance badge on every row
+    emp_tok_col = "Employee_ID" if "Employee_ID" in masked_df.columns else None
+    relevance_tags = []
+    for i in range(len(masked_df)):
+        if emp_tok_col and str(masked_df.at[i, emp_tok_col]).startswith("MASK_"):
+            cnt = int((masked_df[emp_tok_col] == masked_df.at[i, emp_tok_col]).sum())
+            tag = f"COHORT_JOIN ({cnt}x)" if cnt > 1 else "1:1_EXACT_LINK"
+        else:
+            tag = "DIM_PARITY_ONLY"
+        relevance_tags.append(tag)
+    clean_raw.insert(2, "Match_Relevance", relevance_tags)
+    masked_df.insert(2, "Match_Relevance", relevance_tags)
+
+    crosswalk_cols = {"Record_UID": record_uids, "Record_Hash": record_hashes, "Match_Relevance": relevance_tags}
     for key_col in ["Employee_ID", "Supervisor_ID", "First_Name", "Last_Name"]:
         if key_col in clean_raw.columns and key_col in masked_df.columns:
             crosswalk_cols[f"Masked_{key_col}"] = masked_df[key_col]
@@ -248,7 +269,6 @@ def prepare_audit_views(
             )
     crosswalk_df = pd.DataFrame(crosswalk_cols)
 
-    # 5. Repeat-Cohort Token Proof
     cohort_rows = []
     for col in [c for c in ["Employee_ID", "Supervisor_ID", "First_Name", "Last_Name"] if c in masked_df.columns]:
         vc = masked_df[col].dropna().value_counts()
