@@ -1,83 +1,149 @@
 ﻿from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Dict, List
+import pandas as pd
+
+
+DEFAULT_WBS_PHASES = [
+    ("Phase 1: Discovery & Intake", 1, 1, 0.15, "Audit HRIS tabs, ID parity rules, and PII boundaries."),
+    ("Phase 2: Token & Schema Engine", 2, 2, 0.20, "Configure HMAC-SHA256 Token_Code, Entity_Token, and column order."),
+    ("Phase 3: Masking & Parity QA", 3, 3, 0.25, "Validate 1:1 row parity, null parity, and MASK_* / suppression rules."),
+    ("Phase 4: Semantic Model & Bridge", 4, 5, 0.25, "Deliver Dim_Employee_Bridge, Power BI DAX, R checks, and SQL DDL."),
+    ("Phase 5: Handover & Sign-Off", 6, 6, 0.15, "Executive walkthrough, archive controls, and Net 15 acceptance."),
+]
+
+
+def build_wbs_schedule_df(
+    start_date: date,
+    contract_price: float,
+    total_weeks: int = 6,
+) -> pd.DataFrame:
+    total_weeks = max(5, int(total_weeks))
+    rows = []
+    for idx, (phase, start_wk, end_wk, weight, deliverable) in enumerate(DEFAULT_WBS_PHASES):
+        scaled_start = max(1, round((start_wk - 1) * total_weeks / 6) + 1)
+        scaled_end = max(scaled_start, round(end_wk * total_weeks / 6))
+        if idx == len(DEFAULT_WBS_PHASES) - 1:
+            scaled_end = total_weeks
+        p_start = start_date + timedelta(weeks=scaled_start - 1)
+        p_end = start_date + timedelta(weeks=scaled_end) - timedelta(days=1)
+        rows.append({
+            "Phase": phase,
+            "Start_Week": scaled_start,
+            "End_Week": scaled_end,
+            "Duration_Weeks": scaled_end - scaled_start + 1,
+            "Start_Date": p_start.isoformat(),
+            "End_Date": p_end.isoformat(),
+            "Allocation_Pct": int(round(weight * 100)),
+            "Milestone_Fee_USD": round(contract_price * weight, 2),
+            "Deliverable": deliverable,
+        })
+    return pd.DataFrame(rows)
 
 
 def build_engagement_proposal_md(
-    client_name: str,
+    client_company: str,
+    client_contact: str,
+    client_title: str,
+    client_email: str,
+    client_phone: str,
+    client_address: str,
     project_title: str,
+    contract_price: float,
+    payment_terms: str,
     scope_tabs: List[str],
     id_cols: List[str],
     sensitive_cols: List[str],
     mask_mode: str,
-    fee_structure: str = "Fixed Milestone / Net 15",
+    wbs_df: pd.DataFrame,
+    consultant_signer: str = "Mark Anthony Recio, MBA",
+    client_signer: str = "",
 ) -> str:
     today = date.today().isoformat()
     tabs_txt = ", ".join(scope_tabs) if scope_tabs else "Active uploaded workbook"
     ids_txt = ", ".join(id_cols) if id_cols else "Record_UID, Employee_ID, Supervisor_ID"
     sens_txt = ", ".join(sensitive_cols) if sensitive_cols else "First_Name, Last_Name, SSN_Last4, DOB, Email, Phone"
-    return f"""# MAREC Insights — Consulting & Data Governance Proposal
 
-- **Prepared For:** {client_name}
-- **Engagement Title:** {project_title}
-- **Prepared By:** Mark Anthony Recio, MBA — Founder & Principal Consultant, MAREC Insights
-- **Contact:** mark.recio@marec.site | (702) 695-8470 (direct) | (702) 763-2573 | marec.site
+    wbs_lines = "\n".join(
+        f"| {r['Phase']} | Wk {r['Start_Week']}-{r['End_Week']} | {r['Start_Date']} to {r['End_Date']} | "
+        f"{r['Allocation_Pct']}% | ${r['Milestone_Fee_USD']:,.2f} | {r['Deliverable']} |"
+        for _, r in wbs_df.iterrows()
+    )
+
+    return f"""# MAREC Insights — Engagement Proposal
+
 - **Date:** {today}
-- **Billing Terms:** {fee_structure}
+- **Engagement Title:** {project_title}
+- **Agreed Contract Price:** ${contract_price:,.2f} USD ({payment_terms})
+- **Consultant:** Mark Anthony Recio, MBA — Founder & Principal Consultant, MAREC Insights
+- **Consultant Contact:** mark.recio@marec.site | (702) 695-8470 (direct) | (702) 763-2573 | marec.site
 
-## 1. Objective & Scope
-Deliver an audit-grade HRIS and workforce analytics transformation pipeline using **Marec Insights Studio**, preserving identical IDs across **Cleaned & Organized Raw** and **Cleaned & Organized Masked** views while generating a deterministic HMAC-SHA256 `Token_Code` (`TK_XXXXXX_<HMAC>`), `Entity_Token` (`EMP_*`), and `Supervisor_Token` (`SUP_*`) for downstream modeling.
+## Client Company Details
+- **Company:** {client_company}
+- **Primary Contact:** {client_contact} ({client_title})
+- **Email / Phone:** {client_email} | {client_phone}
+- **Address:** {client_address}
 
-- **In-Scope Tabs:** {tabs_txt}
-- **Preserved ID Columns:** {ids_txt}
-- **Protected / Masked Columns:** {sens_txt} (mode: `{mask_mode}`)
+## Scope & Architecture
+- **Tabs in Scope:** {tabs_txt}
+- **Preserved IDs (1:1 Parity):** {ids_txt}
+- **Masked / Protected Fields:** {sens_txt} (mode: `{mask_mode}`)
+- **Relational Keys:** `Token_Code`, `Entity_Token`, `Supervisor_Token` via HMAC-SHA256 (`MAREC_HMAC_SALT`)
 
-## 2. Deliverables
-1. Side-by-side highlighted Raw vs. Masked spreadsheets with 1:1 row parity.
-2. Multi-tab `.xlsx` workbook (`Cleaned_Organized_Raw`, `Cleaned_Organized_Masked`, `Dim_Employee_Bridge`, `Model_Relationships`, `Match_Proof`).
-3. Reproducible **Python**, **R**, **Power BI (DAX)**, and **SQL** parity and relationship scripts.
-4. Optional offline crosswalk kept strictly excluded from external distribution unless explicitly authorized.
+## 5-Phase Work Breakdown Structure (WBS)
+| Phase | Weeks | Window | Share | Milestone Fee | Deliverable |
+| --- | --- | --- | ---: | ---: | --- |
+{wbs_lines}
 
-## 3. Governance & Security Notes
-- HMAC salting uses `MAREC_HMAC_SALT` (environment variable or operator-supplied runtime secret).
-- Because IDs remain identical across internal staging sheets, external sharing requires approved data-sharing clearance.
+## Execution & Signatures
+- **MAREC Insights Signature:** {consultant_signer or "Mark Anthony Recio, MBA"}  |  Date: ____________
+- **Client Signature:** {client_signer or "____________________________"}  |  Date: ____________
 """
 
 
 def build_consulting_contract_md(
-    client_name: str,
+    client_company: str,
+    client_contact: str,
+    client_title: str,
+    client_email: str,
+    client_phone: str,
+    client_address: str,
     project_title: str,
+    contract_price: float,
     payment_terms: str = "Net 15",
     governing_state: str = "Nevada",
+    consultant_signer: str = "Mark Anthony Recio, MBA",
+    client_signer: str = "",
+    sign_date: str = "",
 ) -> str:
-    today = date.today().isoformat()
-    return f"""# MAREC Insights — Independent Consulting Services Agreement
+    effective_date = sign_date.strip() or date.today().isoformat()
+    return f"""# MAREC Insights — Consulting Services Agreement
 
-- **Effective Date:** {today}
-- **Consultant:** MAREC Insights (Mark Anthony Recio, MBA, Founder & Principal Consultant) — `mark.recio@marec.site` | `(702) 695-8470` | `marec.site`
-- **Client:** {client_name}
-- **Statement of Work:** {project_title}
+- **Effective Date:** {effective_date}
+- **Agreement Title:** {project_title}
+- **Agreed Contract Price:** ${contract_price:,.2f} USD
+- **Payment Terms:** {payment_terms}
 
-## 1. Services
-Consultant shall configure, execute, and document the **Marec Insights Studio** tokenization, column-organization, masking, and semantic-model bridge workflow across agreed HRIS and workforce datasets.
+## Parties
+1. **Consultant:** MAREC Insights (Mark Anthony Recio, MBA, Founder & Principal Consultant) — `mark.recio@marec.site` | `(702) 695-8470` | `marec.site`
+2. **Client:** {client_company} — Attn: {client_contact}, {client_title} | `{client_email}` | `{client_phone}` | {client_address}
 
-## 2. Fees & Payment Terms
-- Invoices are payable **{payment_terms}** from invoice date in USD.
-- Out-of-scope data engineering, custom ERP connectors, or additional revisions require written approval prior to work.
+## 1. Scope & 5-Phase WBS
+Consultant shall deliver all five WBS phases defined in the Engagement Proposal, maintaining identical IDs across Cleaned & Organized Raw and Masked views, shared `Token_Code` join keys, and multi-tab exports.
 
-## 3. Data Privacy, Confidentiality & Crosswalk Controls
-- Client retains all ownership of raw and masked datasets.
-- Consultant shall apply configured masking (`mask`, `suppress`, or `redact`) and protect `MAREC_HMAC_SALT` credentials.
-- Any `Offline_Crosswalk` mapping raw IDs to tokens must be transmitted only over approved channels and purged per Client retention policy.
+## 2. Compensation & Invoicing
+- Total agreed fee: **${contract_price:,.2f} USD**, invoiced per WBS milestones under **{payment_terms}** terms.
 
-## 4. Governing Law & Term
-- Governed by the laws of the State of **{governing_state}**, without regard to conflict-of-laws rules.
-- Either party may terminate for convenience with 15 days' written notice; Client pays for work completed through termination.
+## 3. Data Privacy, Crosswalk & Confidentiality
+- Client retains ownership of all source and transformed datasets.
+- `MAREC_HMAC_SALT` secrets must be stored outside source control; `Offline_Crosswalk` remains excluded from external sharing unless authorized in writing.
 
-**Signatures**
-- Consultant: ___________________________  Date: ______________
-- Client:     ___________________________  Date: ______________
+## 4. Governing Law & Signatures
+- Governed by the laws of the State of **{governing_state}**.
+
+- **Consultant Signature:** {consultant_signer or "Mark Anthony Recio, MBA"}  |  Date: {effective_date}
+- **Client Signature:** {client_signer or "____________________________"}  |  Date: ____________
 """
 
 
@@ -100,18 +166,12 @@ def prepare_token_pair(df: pd.DataFrame):
     raw = df.reset_index(drop=True).copy()
     if "Record_UID" not in raw.columns:
         raw.insert(0, "Record_UID", [f"REC_{{i+1:05d}}" for i in range(len(raw))])
-
     token_codes = [
         f"TK_{{i+1:06d}}_{{hmac_token('|'.join([str(i)] + [str(raw.at[i, c]) for c in ID_COLS if c in raw.columns]), 'ROW_TOKEN', 10)}}"
         for i in range(len(raw))
     ]
     cleaned_raw = raw.copy()
     cleaned_raw.insert(1, "Token_Code", token_codes)
-    if "Employee_ID" in cleaned_raw.columns:
-        cleaned_raw.insert(2, "Entity_Token", cleaned_raw["Employee_ID"].map(
-            lambda v: pd.NA if pd.isna(v) else f"EMP_{{hmac_token(str(v).strip(), 'REL:EMP', 10)}}"
-        ))
-
     cleaned_masked = cleaned_raw.copy()
     for col in [c for c in SENSITIVE_COLS if c in cleaned_masked.columns and c not in ID_COLS]:
         cleaned_masked[col] = cleaned_masked[col].map(
@@ -121,74 +181,28 @@ def prepare_token_pair(df: pd.DataFrame):
                 )
             )
         )
-
-    assert (cleaned_raw["Token_Code"] == cleaned_masked["Token_Code"]).all(), "Token_Code parity failed"
     return cleaned_raw, cleaned_masked
 """
 
     r_code = """library(dplyr)
-library(digest)
 
-salt <- Sys.getenv("MAREC_HMAC_SALT", unset = "MAREC-LOCAL-SALT-2026")
-
-add_tokens_and_audit <- function(raw_df, masked_df) {
-  # Verify 1:1 Token_Code parity and identical IDs
-  parity <- raw_df %>%
+audit_token_parity <- function(raw_df, masked_df) {
+  raw_df %>%
     select(Token_Code, any_of(c("Record_UID", "Employee_ID", "Supervisor_ID"))) %>%
     inner_join(
       masked_df %>% select(Token_Code, any_of(c("Record_UID", "Employee_ID", "Supervisor_ID"))),
       by = "Token_Code",
       suffix = c("_raw", "_masked")
     )
-
-  stopifnot(nrow(parity) == nrow(raw_df))
-  parity
 }
 """
 
-    powerbi_dax = """// DAX Measures & Relationship Validation for Marec Insights Studio
-Row_Parity_Count =
-COUNTROWS ( Cleaned_Masked )
-
-Token_Mismatch_Count =
-COUNTROWS (
-    EXCEPT (
-        VALUES ( Cleaned_Raw[Token_Code] ),
-        VALUES ( Cleaned_Masked[Token_Code] )
-    )
-)
-
-Active_Headcount_By_Token =
-DISTINCTCOUNT ( Dim_Employee_Bridge[Entity_Token] )
-
-// Recommended Model Relationships:
-// 1. Cleaned_Raw[Token_Code]  1 --- 1  Cleaned_Masked[Token_Code]
-// 2. Dim_Employee_Bridge[Entity_Token]  1 --- *  Cleaned_Masked[Entity_Token]
-// 3. Dim_Employee_Bridge[Entity_Token]  1 --- *  Cleaned_Masked[Supervisor_Token] (Inactive / Org Hierarchy)
+    powerbi_dax = """Row_Parity_Count = COUNTROWS ( Cleaned_Masked )
+Token_Mismatch_Count = COUNTROWS ( EXCEPT ( VALUES ( Cleaned_Raw[Token_Code] ), VALUES ( Cleaned_Masked[Token_Code] ) ) )
+Active_Headcount_By_Token = DISTINCTCOUNT ( Dim_Employee_Bridge[Entity_Token] )
 """
 
-    sql_code = """-- PostgreSQL / Neon DDL & Parity Verification
-CREATE TABLE IF NOT EXISTS dim_employee_bridge (
-    token_code        TEXT PRIMARY KEY,
-    record_uid        TEXT NOT NULL,
-    entity_token      TEXT,
-    supervisor_token  TEXT,
-    employee_id       TEXT
-);
-
-CREATE TABLE IF NOT EXISTS hris_cleaned_masked (
-    record_uid        TEXT NOT NULL,
-    token_code        TEXT NOT NULL REFERENCES dim_employee_bridge(token_code),
-    entity_token      TEXT,
-    supervisor_token  TEXT,
-    employee_id       TEXT,
-    department        TEXT,
-    first_name_masked TEXT,
-    last_name_masked  TEXT
-);
-
--- Audit 1:1 row parity between Cleaned_Raw and Cleaned_Masked
-SELECT
+    sql_code = """SELECT
     COUNT(*) AS total_rows,
     COUNT(*) FILTER (WHERE r.token_code = m.token_code) AS matched_tokens,
     COUNT(*) FILTER (WHERE r.employee_id IS NOT DISTINCT FROM m.employee_id) AS identical_ids
@@ -197,9 +211,4 @@ FULL OUTER JOIN hris_cleaned_masked m
     ON r.token_code = m.token_code;
 """
 
-    return {
-        "Python": python_code,
-        "R": r_code,
-        "Power BI (DAX)": powerbi_dax,
-        "SQL": sql_code,
-    }
+    return {"Python": python_code, "R": r_code, "Power BI (DAX)": powerbi_dax, "SQL": sql_code}

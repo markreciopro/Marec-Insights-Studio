@@ -1,4 +1,5 @@
-﻿from io import BytesIO
+﻿from datetime import date
+from io import BytesIO
 import html
 import pandas as pd
 import streamlit as st
@@ -11,11 +12,12 @@ from marec_studio_artifacts import (
     build_code_snippets,
     build_consulting_contract_md,
     build_engagement_proposal_md,
+    build_wbs_schedule_df,
 )
 
-ENGINE_BUILD = "2026-12-20-STUDIO-SUITE-V10"
+ENGINE_BUILD = "2026-12-20-WBS-GANTT-SIGN-V11"
 
-st.set_page_config(page_title="Marec Insights Studio — Multi-Tab Token & Model Suite", layout="wide")
+st.set_page_config(page_title="Marec Insights Studio — Suite & Sign-Off", layout="wide")
 st.title("Marec Insights Studio")
 st.caption(f"Founded by Mark Anthony Recio · Revenue up, labor down. This is the goal. · Build: {ENGINE_BUILD}")
 
@@ -36,9 +38,19 @@ with st.sidebar:
     include_bridge = st.checkbox("Include Dim_Employee_Bridge in .xlsx", value=True)
     include_crosswalk = st.checkbox("Include offline crosswalk sheet in .xlsx", value=False)
     st.divider()
-    client_name = st.text_input("Client / Organization", value="Approved Resort & HRIS Client")
+
+    st.markdown("### Client & Contract Terms")
+    client_company = st.text_input("Client Company Name", value="Approved Resort & HRIS Client")
+    client_contact = st.text_input("Client Contact Name", value="Operations Director")
+    client_title = st.text_input("Client Contact Title", value="VP of Human Resources")
+    client_email = st.text_input("Client Email", value="hr-leadership@client.example")
+    client_phone = st.text_input("Client Phone", value="(702) 555-0199")
+    client_address = st.text_input("Client Address", value="Las Vegas, NV")
     project_title = st.text_input("Engagement Title", value="HRIS Tokenization, Parity Audit & Semantic Model")
-    payment_terms = st.text_input("Contract Payment Terms", value="Net 15")
+    contract_price = st.number_input("Agreed Contract Price (USD)", min_value=0.0, value=7500.0, step=250.0)
+    payment_terms = st.text_input("Payment Terms", value="Net 15")
+    start_date = st.date_input("Target Start Date", value=date.today())
+    total_weeks = st.slider("Timeline Duration (Weeks)", 5, 16, 6)
 
 
 def render_highlighted_table(frame: pd.DataFrame, id_cols: list[str], sensitive_cols: list[str]) -> str:
@@ -158,12 +170,6 @@ if uploaded is not None:
         raw_ui_f = raw_ui
         masked_f = cleaned_masked
 
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Rows Matched", f"{len(masked_f)} / {len(cleaned_masked)}")
-    m2.metric("Columns", len(cleaned_masked.columns))
-    m3.metric("Token_Code Match", "100%")
-    m4.metric("Active Tab", f"{sheet_names.index(selected_sheet) + 1} of {len(sheet_names)}")
-
     raw_view = raw_ui_f if show_all_rows else raw_ui_f.head(preview_limit)
     masked_view = masked_f if show_all_rows else masked_f.head(preview_limit)
 else:
@@ -173,29 +179,17 @@ else:
     raw_view = masked_view = pd.DataFrame()
     sheet_names = []
 
-proposal_md = build_engagement_proposal_md(
-    client_name=client_name,
-    project_title=project_title,
-    scope_tabs=sheet_names,
-    id_cols=target_ids,
-    sensitive_cols=target_sens,
-    mask_mode=mask_mode,
-    fee_structure=f"Fixed Milestone / {payment_terms}",
-)
-contract_md = build_consulting_contract_md(
-    client_name=client_name,
-    project_title=project_title,
-    payment_terms=payment_terms,
-)
+wbs_df = build_wbs_schedule_df(start_date=start_date, contract_price=contract_price, total_weeks=total_weeks)
 snippets = build_code_snippets(target_ids, target_sens, mask_mode)
 
-tab_grid, tab_model, tab_audit, tab_tabs, tab_code, tab_legal = st.tabs([
+tab_grid, tab_model, tab_audit, tab_tabs, tab_code, tab_wbs, tab_legal = st.tabs([
     "Side-by-Side Spreadsheets",
     "Model Relations & Bridge",
     "Parity Audit",
     f"All Uploaded Tabs ({len(sheet_names)})",
     "Code (Python / R / PBI / SQL)",
-    "Proposal & Contract",
+    "5-Phase WBS & Gantt",
+    "Proposal, Contract & Sign-Off",
 ])
 
 with tab_grid:
@@ -259,7 +253,68 @@ with tab_code:
         st.code(snippets["SQL"], language="sql")
         st.download_button("Download SQL Script", snippets["SQL"].encode("utf-8"), "marec_token_parity.sql", "application/sql")
 
+with tab_wbs:
+    st.subheader("5-Phase Work Breakdown Structure (WBS)")
+    st.dataframe(wbs_df, use_container_width=True)
+    st.subheader("Timeline Gantt Chart")
+    try:
+        import plotly.express as px
+        fig = px.timeline(
+            wbs_df,
+            x_start="Start_Date",
+            x_end="End_Date",
+            y="Phase",
+            color="Phase",
+            hover_data=["Duration_Weeks", "Allocation_Pct", "Milestone_Fee_USD", "Deliverable"],
+        )
+        fig.update_yaxes(autorange="reversed")
+        fig.update_layout(height=360, showlegend=False)
+        st.plotly_chart(fig, use_container_width=True)
+    except Exception:
+        st.bar_chart(wbs_df.set_index("Phase")[["Duration_Weeks", "Milestone_Fee_USD"]])
+
 with tab_legal:
+    s1, s2, s3 = st.columns(3)
+    with s1:
+        consultant_signer = st.text_input("Consultant Signatory", value="Mark Anthony Recio, MBA")
+    with s2:
+        client_signer = st.text_input("Client Signatory Name", value=client_contact)
+    with s3:
+        sign_date = st.text_input("Execution Date (YYYY-MM-DD)", value=date.today().isoformat())
+
+    proposal_md = build_engagement_proposal_md(
+        client_company=client_company,
+        client_contact=client_contact,
+        client_title=client_title,
+        client_email=client_email,
+        client_phone=client_phone,
+        client_address=client_address,
+        project_title=project_title,
+        contract_price=contract_price,
+        payment_terms=payment_terms,
+        scope_tabs=sheet_names,
+        id_cols=target_ids,
+        sensitive_cols=target_sens,
+        mask_mode=mask_mode,
+        wbs_df=wbs_df,
+        consultant_signer=consultant_signer,
+        client_signer=client_signer,
+    )
+    contract_md = build_consulting_contract_md(
+        client_company=client_company,
+        client_contact=client_contact,
+        client_title=client_title,
+        client_email=client_email,
+        client_phone=client_phone,
+        client_address=client_address,
+        project_title=project_title,
+        contract_price=contract_price,
+        payment_terms=payment_terms,
+        consultant_signer=consultant_signer,
+        client_signer=client_signer,
+        sign_date=sign_date,
+    )
+
     p_col, c_col = st.columns(2)
     with p_col:
         st.subheader("Engagement Proposal")
@@ -299,9 +354,13 @@ if uploaded is not None:
                 )
             manifest_export.append({"Source_Tab": s_name, "Raw_Sheet": raw_sheet, "Masked_Sheet": msk_sheet, "Rows": len(s_df)})
         pd.DataFrame(manifest_export).to_excel(writer, sheet_name=_safe_sheet_name("Manifest", "Tabs", used_names), index=False)
-        pd.DataFrame([{"Section": "Engagement_Proposal", "Content": proposal_md}, {"Section": "Consulting_Contract", "Content": contract_md}]).to_excel(
-            writer, sheet_name="Engagement_Docs", index=False
-        )
+        wbs_df.to_excel(writer, sheet_name="WBS_Gantt", index=False)
+        pd.DataFrame([
+            {"Section": "Client_Company", "Content": f"{client_company} | {client_contact} | {client_email} | {client_phone} | {client_address}"},
+            {"Section": "Contract_Price_USD", "Content": f"{contract_price:,.2f} ({payment_terms})"},
+            {"Section": "Engagement_Proposal", "Content": proposal_md},
+            {"Section": "Consulting_Contract", "Content": contract_md},
+        ]).to_excel(writer, sheet_name="Engagement_Docs", index=False)
     st.download_button(
         "Batch All Tabs + Docs (.xlsx)",
         buf_all.getvalue(),
