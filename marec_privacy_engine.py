@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 
 DEFAULT_SALT_ENV = "MAREC_HMAC_SALT"
-DEFAULT_ID_SUFFIX = "Mask"
+DEFAULT_ID_COLS = ["Record_UID", "Employee_ID", "Supervisor_ID"]
 DEFAULT_SENSITIVE_COLS = ["First_Name", "Last_Name", "SSN_Last4", "DOB", "Email", "Phone"]
 
 
@@ -26,23 +26,7 @@ def _hmac_code(value: str, scope: str, salt: str, length: int = 12) -> str:
     ).hexdigest().upper()[:length]
 
 
-def _normalize_raw_id(value: object) -> object:
-    if pd.isna(value) or str(value).strip() in {"", "None", "nan", "<NA>"}:
-        return np.nan
-    return str(value).strip()
-
-
-def _same_number_masked_id(value: object, suffix: str = DEFAULT_ID_SUFFIX) -> object:
-    raw = _normalize_raw_id(value)
-    if pd.isna(raw):
-        return np.nan
-    text = str(raw)
-    clean_suffix = (suffix or DEFAULT_ID_SUFFIX).strip()
-    base = text[: -len(clean_suffix)] if clean_suffix and text.lower().endswith(clean_suffix.lower()) else text
-    return f"{base}{clean_suffix}"
-
-
-def _mask_sensitive(value: object, col: str, salt: str, mode: str = "token") -> object:
+def _mask_sensitive(value: object, col: str, salt: str, mode: str = "mask") -> object:
     if pd.isna(value) or str(value).strip() in {"", "None", "nan", "<NA>"}:
         return np.nan
     raw = str(value).strip()
@@ -53,13 +37,12 @@ def _mask_sensitive(value: object, col: str, salt: str, mode: str = "token") -> 
     return f"MASK_{_hmac_code(raw, f'PII:{col}', salt, length=12)}"
 
 
-def build_similarity_masked_pair(
+def build_same_id_masked_pair(
     df: pd.DataFrame,
     salt: str | None = None,
-    id_suffix: str = DEFAULT_ID_SUFFIX,
+    id_cols: List[str] | None = None,
     sensitive_cols: List[str] | None = None,
-    sensitive_mode: str = "token",
-    mask_supervisor_id: bool = False,
+    mask_mode: str = "mask",
 ) -> Dict[str, object]:
     effective_salt = resolve_salt(salt)
     raw = df.reset_index(drop=True).copy()
@@ -67,41 +50,38 @@ def build_similarity_masked_pair(
     if "Record_UID" not in raw.columns:
         raw.insert(0, "Record_UID", [f"REC_{i + 1:05d}" for i in range(len(raw))])
 
-    if "Employee_ID" in raw.columns:
-        raw["Employee_ID"] = raw["Employee_ID"].apply(_normalize_raw_id)
+    target_ids = [c for c in (id_cols or DEFAULT_ID_COLS) if c in raw.columns]
+    target_sensitive = [
+        c for c in (sensitive_cols or DEFAULT_SENSITIVE_COLS)
+        if c in raw.columns and c not in target_ids
+    ]
 
-    emp_series = raw["Employee_ID"].astype(str) if "Employee_ID" in raw.columns else pd.Series([""] * len(raw))
-    token_numbers = [i + 1 for i in range(len(raw))]
-    match_tokens = [
-        f"TK_{token_numbers[i]:06d}_{_hmac_code(f'{i}|{emp_series.iat[i]}', 'ROW_MATCH', effective_salt, length=8)}"
+    key_seed = [
+        "|".join(
+            [str(i)] + [("" if pd.isna(raw.at[i, c]) else str(raw.at[i, c]).strip()) for c in target_ids]
+        )
+        for i in range(len(raw))
+    ]
+    token_codes = [
+        f"TK_{i + 1:06d}_{_hmac_code(key_seed[i], 'ROW_TOKEN', effective_salt, length=10)}"
         for i in range(len(raw))
     ]
 
     cleaned_raw = raw.copy()
-    cleaned_raw.insert(1, "Token_Number", token_numbers)
-    cleaned_raw.insert(2, "Match_Token", match_tokens)
+    cleaned_raw.insert(1, "Token_Code", token_codes)
 
+    # Keep all ID columns identical between Cleaned Raw and Masked; mask all sensitive columns
     masked = cleaned_raw.copy()
-    if "Employee_ID" in masked.columns:
-        masked["Employee_ID"] = masked["Employee_ID"].apply(lambda v: _same_number_masked_id(v, id_suffix))
-    if mask_supervisor_id and "Supervisor_ID" in masked.columns:
-        masked["Supervisor_ID"] = masked["Supervisor_ID"].apply(lambda v: _same_number_masked_id(v, id_suffix))
-
-    target_sensitive = [c for c in (sensitive_cols or DEFAULT_SENSITIVE_COLS) if c in raw.columns and c != "Employee_ID"]
     for col in target_sensitive:
-        masked[col] = masked[col].apply(lambda v: _mask_sensitive(v, col, effective_salt, mode=sensitive_mode))
+        masked[col] = masked[col].apply(lambda v: _mask_sensitive(v, col, effective_salt, mode=mask_mode))
 
     raw_ui = cleaned_raw.copy()
     for col in target_sensitive:
         raw_ui[col] = np.where(raw_ui[col].isna(), np.nan, "[PROTECTED]")
 
-    crosswalk = pd.DataFrame({
-        "Token_Number": token_numbers,
-        "Match_Token": match_tokens,
-        "Record_UID": raw["Record_UID"],
-        "Raw_Employee_ID": raw["Employee_ID"] if "Employee_ID" in raw.columns else np.nan,
-        "Masked_Employee_ID": masked["Employee_ID"] if "Employee_ID" in masked.columns else np.nan,
-    })
+    crosswalk = pd.DataFrame({"Token_Code": token_codes})
+    for col in target_ids:
+        crosswalk[col] = raw[col]
 
     proof_rows = []
     for col in cleaned_raw.columns:
@@ -112,16 +92,14 @@ def build_similarity_masked_pair(
             1,
         )
         null_parity = bool((r_s.isna() == m_s.isna()).all())
-        if col in {"Token_Number", "Match_Token"}:
-            status = "SHARED_MATCH_KEY"
-        elif col == "Employee_ID":
-            status = f"SAME_NUM_PLUS_{id_suffix}"
-        elif col == "Supervisor_ID" and mask_supervisor_id:
-            status = f"SUP_SAME_NUM_PLUS_{id_suffix}"
+        if col == "Token_Code":
+            status = "SHARED_TOKEN_CODE"
+        elif col in target_ids:
+            status = "IDENTICAL_ID"
         elif col in target_sensitive:
-            status = f"MASKED_{sensitive_mode.upper()}"
+            status = f"MASKED_{mask_mode.upper()}"
         else:
-            status = "IDENTICAL_SIMILARITY"
+            status = "IDENTICAL_PARITY"
         proof_rows.append({
             "Column": col,
             "Status": status,
@@ -135,5 +113,6 @@ def build_similarity_masked_pair(
         "masked": masked,
         "crosswalk": crosswalk,
         "proof": pd.DataFrame(proof_rows),
+        "id_cols": target_ids,
         "sensitive_cols": target_sensitive,
     }
