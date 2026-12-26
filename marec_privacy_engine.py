@@ -118,7 +118,9 @@ def build_organized_token_pair(
             supervisor_tokens.append(_entity_token(raw.iat[i, raw.columns.get_loc("Supervisor_ID")], "SUP", effective_salt))
 
     cleaned_raw = raw.copy()
-    cleaned_raw.insert(1, "Token_Code", token_codes)
+    if Token_Code in cleaned_raw.columns:
+        cleaned_raw = cleaned_raw.drop(columns=[Token_Code])
+    cleaned_raw[Token_Code] = token_codes
     if has_emp:
         cleaned_raw.insert(2, "Entity_Token", entity_tokens)
     if has_sup:
